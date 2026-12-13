@@ -116,6 +116,14 @@ class DynamoDB(Case):
         self.fault("Query", "ValidationException", **global_query, ConsistentRead=True)
         self.fault("Query", "ValidationException", **dict(global_query, IndexName="missing"))
 
+    def test_update_upsert_and_conditions(self):
+        self.create()
+        result = self.call("UpdateItem", **spec(4), ConditionExpression="attribute_not_exists(pk)", ReturnValues="ALL_NEW")
+        self.assertEqual(result["Attributes"], key(4))
+        self.fault("UpdateItem", "ConditionalCheckFailedException", **spec(4),
+                   ConditionExpression="attribute_not_exists(pk)")
+        self.assertEqual(self.call("GetItem", **spec(4))["Item"], key(4))
+
     def test_transaction_cancellation_and_reads(self):
         self.create()
         tx = [dict(Put=put(1, title={"S": "one"})), dict(Put=put(2, title={"S": "two"}))]

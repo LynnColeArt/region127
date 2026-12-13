@@ -24,14 +24,7 @@ pub fn buckets(db: *c.Store, a: A) !c.Response {
 
 fn escape(a: A, bytes: S, url: bool) !S {
     if (!url) return xml(a, bytes);
-    const hex = "0123456789ABCDEF";
-    var buf: Writer.Allocating = .init(a);
-    for (bytes) |b| {
-        if (std.ascii.isAlphanumeric(b) or std.mem.findScalar(u8, "~-._", b) != null) {
-            try buf.writer.writeByte(b);
-        } else try buf.writer.writeAll(&.{ '%', hex[b >> 4], hex[b & 15] });
-    }
-    return buf.written();
+    return @import("signing.zig").encodeComponent(a, bytes);
 }
 
 const Row = struct {
@@ -111,6 +104,9 @@ pub fn list(ctx: Context) !c.Response {
         try field(w, a, "Bucket", ctx.bucket, true);
         try field(w, a, "KeyMarker", marker, true);
         try field(w, a, "UploadIdMarker", id_marker, true);
+        const last = if (truncated) page.items[page.items.len - 1] else Row{ .id = "", .key = "" };
+        try field(w, a, "NextKeyMarker", last.key, true);
+        try field(w, a, "NextUploadIdMarker", last.upload, true);
         try w.print("<MaxUploads>{d}</MaxUploads>", .{limit});
     } else {
         try field(w, a, "Name", ctx.bucket, true);
@@ -120,17 +116,14 @@ pub fn list(ctx: Context) !c.Response {
             if (token.len != 0) try field(w, a, "ContinuationToken", token, false) else try field(w, a, "StartAfter", marker, false);
         }
     }
-    try field(w, a, "Prefix", prefix, true);
+    try field(w, a, "Prefix", prefix, mode != .uploads);
     try field(w, a, "Delimiter", delimiter, false);
     if (url) try w.writeAll("<EncodingType>url</EncodingType>");
     try w.print("<IsTruncated>{}</IsTruncated>", .{truncated});
-    if (truncated) {
+    if (truncated and mode != .uploads) {
         const last = page.items[page.items.len - 1];
         switch (mode) {
-            .uploads => {
-                try field(w, a, "NextKeyMarker", last.key, true);
-                try field(w, a, "NextUploadIdMarker", last.upload, true);
-            },
+            .uploads => unreachable,
             .v1 => try field(w, a, "NextMarker", last.key, true),
             .v2 => try field(w, a, "NextContinuationToken", last.key, true),
         }

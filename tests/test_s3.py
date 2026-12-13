@@ -21,6 +21,9 @@ class S3(Case):
     def error(self, method, path, code, status=400, **opts):
         result = self.doc(method, path, status=status, **opts)
         self.assertEqual(result.findtext("Code"), code)
+        self.assertTrue(result.findtext("RequestId"))
+        self.assertTrue(result.findtext("Message"))
+        self.assertTrue(result.findtext("Resource").startswith("/"))
 
     def test_bucket_subresources(self):
         self.assertEqual(self.created.getheader("location"), "/samples")
@@ -200,6 +203,10 @@ class S3(Case):
         self.error("GET", "/samples/file?partNumber=3", "InvalidPartNumber", 416)
 
     def test_upload_pagination_and_abort(self):
+        empty = self.doc("GET", "/samples?uploads")
+        self.assertEqual(empty.findtext("NextKeyMarker"), "")
+        self.assertEqual(empty.findtext("NextUploadIdMarker"), "")
+        self.assertIsNone(empty.find("Prefix"))
         uploads = [self.start_upload(k) for k in ("a", "a", "b", "c/d")]
         self.error("DELETE", "/samples", "BucketNotEmpty", 409)
         path = "/samples?uploads&max-uploads=1&delimiter=/"

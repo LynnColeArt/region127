@@ -113,9 +113,45 @@ fn dispatch(ctx: Context) !c.Response {
     }
 }
 
+fn message(ctx: Context, err: anyerror) !S {
+    return switch (err) {
+        error.NoSuchKey => "The specified key does not exist.",
+        error.NoSuchBucket => "The specified bucket does not exist",
+        error.NoSuchUpload => "The specified upload does not exist. The upload ID may be invalid, or the upload may have been aborted or completed.",
+        error.NoSuchTagSet => "The TagSet does not exist",
+        error.InvalidBucketName => "The specified bucket is not valid.",
+        error.BucketAlreadyExists => "The requested bucket name is not available. The bucket namespace is shared by all users of the system. Please select a different name and try again.",
+        error.BucketNotEmpty => "The bucket you tried to delete is not empty",
+        error.InvalidPartOrder => "The list of parts was not in ascending order. Parts must be ordered by part number.",
+        error.InvalidPart => "One or more of the specified parts could not be found. The part may not have been uploaded, or the specified entity tag may not match the part's entity tag.",
+        error.InvalidPartNumber => "The requested partnumber is not satisfiable",
+        error.InvalidRange => "The requested range is not satisfiable",
+        error.NoSuchCORSConfiguration => "The CORS configuration does not exist",
+        error.NoSuchLifecycleConfiguration => "The lifecycle configuration does not exist",
+        error.NoSuchWebsiteConfiguration => "The specified bucket does not have a website configuration",
+        error.NoSuchBucketPolicy => "The bucket policy does not exist",
+        error.ServerSideEncryptionConfigurationNotFoundError => "The server side encryption configuration was not found",
+        error.BadDigest => "The Content-MD5 you specified did not match what we received.",
+        error.PreconditionFailed => "At least one of the pre-conditions you specified did not hold",
+        error.IncompleteBody => "The request body could not be read",
+        error.MalformedXML => "The XML you provided was not well-formed or did not validate against our published schema",
+        error.InvalidRequest => "This copy request is illegal because it is trying to copy an object to itself without changing the object's metadata, storage class, website redirect location or encryption attributes.",
+        error.InvalidArgument => blk: {
+            for ([_]S{ "max-keys", "max-parts", "max-uploads", "part-number-marker" }) |name| {
+                if (ctx.has(name)) break :blk try c.fmt(ctx.a, "Argument {s} must be an integer between 0 and 2147483647", .{name});
+            }
+            if (ctx.r.header("x-amz-metadata-directive").len > 0) break :blk "Unknown metadata directive.";
+            if (ctx.has("partNumber")) break :blk "Part number must be an integer between 1 and 10000, inclusive";
+            if (ctx.has("uploadId")) break :blk "The upload ID and part number must be specified together.";
+            break :blk "Invalid argument";
+        },
+        else => @errorName(err),
+    };
+}
+
 pub fn handle(db: *c.Store, a: c.A, io: c.Io, r: c.Request) !c.Response {
     const ctx = try Context.init(db, a, io, r);
-    return dispatch(ctx) catch |err| {
+    var result = dispatch(ctx) catch |err| {
         const status: std.http.Status = switch (err) {
             error.StoreFull, error.OutOfMemory => return err,
             error.NoSuchBucket, error.NoSuchKey, error.NoSuchUpload, error.NoSuchTagSet, error.NoSuchCORSConfiguration, error.NoSuchLifecycleConfiguration, error.NoSuchWebsiteConfiguration, error.NoSuchBucketPolicy, error.ServerSideEncryptionConfigurationNotFoundError => .not_found,
@@ -126,9 +162,12 @@ pub fn handle(db: *c.Store, a: c.A, io: c.Io, r: c.Request) !c.Response {
             error.EntityTooLarge => .payload_too_large,
             else => .bad_request,
         };
+        if (r.method == .HEAD) return .{ .status = status, .mime = "" };
         const code = if (err == error.InvalidHeader) "InvalidArgument" else @errorName(err);
-        return .{ .status = status, .body = try c.fmt(a, "<Error><Code>{s}</Code><Message>{s}</Message><Resource>/{s}</Resource></Error>", .{ code, code, try c.xml(a, r.path) }) };
+        return .{ .status = status, .body = try c.fmt(a, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>{s}</Code><Message>{s}</Message><Resource>/{s}</Resource><RequestId>request-id</RequestId></Error>", .{ code, try message(ctx, err), try c.xml(a, r.path) }) };
     };
+    if (result.body.len == 0 and eq(result.mime, "application/xml") and result.status != .partial_content and r.method != .GET and !(r.method == .HEAD and ctx.key.len > 0)) result.mime = "";
+    return result;
 }
 
 test "responses survive replacement and deletion, store owns request bytes" {
