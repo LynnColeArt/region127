@@ -15,6 +15,10 @@ pub const Credentials = struct { access_key: S, secret: S };
 pub const Scope = struct { region: S = "us-east-1", service: S = "s3" };
 pub const Scheme = enum { header_v4, presigned_v4, header_v2, presigned_v2 };
 
+pub fn encodeComponent(a: A, bytes: S) !S {
+    return uri(a, bytes, false);
+}
+
 fn uri(a: A, bytes: S, slash: bool) !S {
     var buf: std.Io.Writer.Allocating = .init(a);
     const hex = "0123456789ABCDEF";

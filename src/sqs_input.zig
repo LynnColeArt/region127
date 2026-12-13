@@ -36,7 +36,7 @@ pub const Attribute = struct {
         var parts = std.mem.splitScalar(u8, self.kind, '.');
         return parts.first();
     }
-    fn less(_: void, x: Attribute, y: Attribute) bool {
+    pub fn less(_: void, x: Attribute, y: Attribute) bool {
         return std.mem.lessThan(u8, x.name, y.name);
     }
 };

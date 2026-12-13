@@ -11,7 +11,7 @@ fn topField(name: S) bool {
     for ([_]S{ "id", "region", "account", "source", "time", "detail-type", "resources", "detail", "version" }) |field| if (eq(name, field)) return true;
     return false;
 }
-fn numericCompare(x: f64, op: S, y: f64) ?bool {
+pub fn numericCompare(x: f64, op: S, y: f64) ?bool {
     if (eq(op, "=")) return x == y;
     if (eq(op, "<")) return x < y;
     if (eq(op, "<=")) return x <= y;

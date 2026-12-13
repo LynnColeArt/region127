@@ -7,6 +7,7 @@ const S = c.S;
 pub const Request = c.Request;
 pub const Response = c.Response;
 pub const signing = @import("signing.zig");
+pub const delivery = @import("delivery.zig");
 pub const Runner = Job.Callback;
 pub const Invocation = Job.Invocation;
 pub const Result = Job.Result;
