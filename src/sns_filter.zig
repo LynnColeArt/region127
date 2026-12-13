@@ -135,6 +135,7 @@ pub fn matchAttributes(self: Policy, attrs: []const Attribute) bool {
     if (self.rules != .object) return false;
     var it = self.rules.object.iterator();
     while (it.next()) |rule| {
+        if (!valid(rule.value_ptr.*, 0)) return false;
         var candidate: [1]Candidate = undefined;
         const present = for (attrs) |attr| {
             if (eq(attr.name, rule.key_ptr.*)) {
@@ -157,6 +158,7 @@ pub fn matchBody(self: Policy, a: A, raw: S) !bool {
     if (doc != .object) return false;
     var it = self.rules.object.iterator();
     while (it.next()) |rule| {
+        if (!valid(rule.value_ptr.*, 0)) return false;
         const field = doc.object.get(rule.key_ptr.*);
         var vals: std.ArrayList(Candidate) = .empty;
         if (field) |v| try Candidate.flatten(a, &vals, v);

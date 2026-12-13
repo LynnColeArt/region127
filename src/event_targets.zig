@@ -181,6 +181,6 @@ pub fn manage(db: *Store, a: A, key: S, op: S, v: V) !Response {
             } else try failures.append(a, .{ .TargetId = id, .ErrorCode = "ResourceNotFoundException", .ErrorMessage = try fmt(a, "Target {s} not found.", .{id}) });
         }
     }
-    if (items.items.len == 0) try db.remove(key) else try db.save(key, try c.encode(a, items.items));
+    if (items.items.len == 0) try db.remove(key) else try db.saveDocument(key, try c.encode(a, items.items));
     return c.json(a, .{ .FailedEntryCount = failures.items.len, .FailedEntries = failures.items });
 }

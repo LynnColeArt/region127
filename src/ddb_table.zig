@@ -217,6 +217,6 @@ pub fn create(db: *Store, a: A, req: V, io: c.Io) !c.Response {
     }
     if (req.object.contains("Tags")) try @import("ddb_tags.zig").attach(db, a, arn, try c.array(req, "Tags"));
     try db.save(table_key, try c.encode(a, primary));
-    try db.save(try c.join(a, &.{ "schema", name }), try c.encode(a, desc));
+    try db.saveDocument(try c.join(a, &.{ "schema", name }), try c.encode(a, desc));
     return c.json(a, .{ .TableDescription = desc });
 }

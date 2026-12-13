@@ -65,12 +65,12 @@ fn write(db: *Store, a: A, ref: Reference, op: Write, req: V) !Result {
         .Put => {
             try val.validateItem(a, ref.value);
             try ref.table.checkIndexes(db, a, ref.value);
-            try db.save(ref.id, try c.encode(a, ref.value));
+            try db.saveDocument(ref.id, try c.encode(a, ref.value));
         },
         .Update => {
             const result = try update.apply(a, req, ref.table.primary.names, if (old == .null) ref.value else old);
             try ref.table.checkIndexes(db, a, result.item);
-            try db.save(ref.id, try c.encode(a, result.item));
+            try db.saveDocument(ref.id, try c.encode(a, result.item));
             if (eq(rv, "ALL_NEW")) attrs = result.item;
             if (!result.changed.empty() and (eq(rv, "UPDATED_OLD") or eq(rv, "UPDATED_NEW"))) {
                 attrs = try result.changed.project(a, if (eq(rv, "UPDATED_OLD")) old else result.item);

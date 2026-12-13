@@ -102,7 +102,7 @@ fn create(db: *Store, a: A, io: Io, r: Request) !Response {
     response.mime = mime;
     response.status = .created;
     try response.add(a, "location", try c.join(a, &.{ "", base, name }));
-    try db.save(k, response.body);
+    try db.saveDocument(k, response.body);
     try db.save(try c.join(a, &.{ "code", k }), raw);
     if (tags == .object and tags.object.count() > 0) try db.save(try c.join(a, &.{ "labels", k }), try c.encode(a, tags));
     return response;

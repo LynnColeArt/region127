@@ -45,7 +45,7 @@ fn create(db: *Store, a: A, v: V, io: Io) !Response {
     if (db.get(key) != null) return c.fault(a, errorPrefix ++ "ConflictException", try fmt(a, "State Machine {s} already exists.", .{n}));
     const arn = try fmt(a, arnPrefix ++ "stateMachine:{s}", .{n});
     const created = now(io);
-    try db.save(key, try c.encode(a, .{ .name = n, .stateMachineArn = arn, .description = text(v, "description"), .definition = doc, .roleArn = "", .creationDate = created }));
+    try db.saveDocument(key, try c.encode(a, .{ .name = n, .stateMachineArn = arn, .description = text(v, "description"), .definition = doc, .roleArn = "", .creationDate = created }));
     return json(a, .{ .stateMachineArn = arn, .creationDate = created });
 }
 

@@ -53,9 +53,9 @@ pub const Entry = struct {
     pub fn etag(self: *const Entry) S {
         return self.tag[0..self.len];
     }
-    pub fn free(self: Entry) void {
-        heap.free(self.data);
-        heap.free(self.mime);
+    fn free(self: Entry, owner: A) void {
+        owner.free(self.data);
+        owner.free(self.mime);
     }
 };
 pub const Store = struct {
@@ -101,10 +101,10 @@ pub const Store = struct {
         if (commit) {
             for (log.changes.items) |change| switch (change) {
                 .inserted => {},
-                .replaced => |r| r.old.free(),
+                .replaced => |r| r.old.free(self.map.allocator),
                 .removed => |r| {
-                    heap.free(r.key);
-                    r.old.free();
+                    self.map.allocator.free(r.key);
+                    r.old.free(self.map.allocator);
                 },
             };
             return;
@@ -115,12 +115,12 @@ pub const Store = struct {
             switch (log.changes.items[i]) {
                 .inserted => |key| {
                     const kv = self.map.fetchRemove(key).?;
-                    heap.free(kv.key);
-                    kv.value.free();
+                    self.map.allocator.free(kv.key);
+                    kv.value.free(self.map.allocator);
                 },
                 .replaced => |r| {
                     const entry = self.map.getPtr(r.key).?;
-                    entry.free();
+                    entry.free(self.map.allocator);
                     entry.* = r.old;
                 },
                 .removed => |r| self.map.putAssumeCapacityNoClobber(r.key, r.old),
@@ -170,41 +170,59 @@ pub const Store = struct {
         };
         const doc = try parse(a, bytes);
         if (doc != .object) return error.InvalidSnapshot;
+        var record = std.heap.ArenaAllocator.init(heap);
+        defer record.deinit();
+        const scratch = record.allocator();
         var it = doc.object.iterator();
         while (it.next()) |e| {
+            defer _ = record.reset(.{ .retain_with_limit = 65536 });
             const k = e.key_ptr.*;
             if (!persistent(k) or e.value_ptr.* != .string) return error.InvalidSnapshot;
             const data = e.value_ptr.string;
-            const val = try parse(a, data);
+            const val = try parse(scratch, data);
             if (starts(k, "ddb/")) {
                 const names = if (val == .array) val.array.items else try array(val, "names");
-                if (names.len != 2 or names[0] != .string or names[1] != .string) return error.InvalidSnapshot;
+                if (names.len != 2 or names[0] != .string or names[1] != .string or names[0].string.len == 0 or
+                    eq(names[0].string, names[1].string)) return error.InvalidSnapshot;
+                if (val == .object) {
+                    _ = try std.json.parseFromSliceLeaky(@import("ddb_table.zig").Keys, scratch, data, .{});
+                }
             } else if (val != .object) return error.InvalidSnapshot;
+            if (starts(k, "item/")) try @import("ddb_value.zig").validateItem(scratch, val);
+            if (starts(k, "ddb_tags/")) {
+                for (val.object.values()) |v| if (v != .string) return error.InvalidSnapshot;
+            }
             try self.save(k, data);
         }
         self.dirty = false;
     }
-    pub fn flush(self: *Store, io: Io, a: A) !void {
+    pub fn flush(self: *Store, io: Io) !void {
         const path = self.snapshot orelse return;
         if (!self.dirty) return;
-        var doc = V{ .object = .empty };
-        var it = self.map.iterator();
-        while (it.next()) |e| if (persistent(e.key_ptr.*)) {
-            try doc.object.put(a, e.key_ptr.*, .{ .string = e.value_ptr.data });
-        };
-        const bytes = try encode(a, doc);
-        if (bytes.len >= 128 * 1024 * 1024) return error.SnapshotTooLarge;
+        // The atomic file is the scratch space. Avoid a second in-memory
+        // map and a complete encoded copy of the snapshot on every write.
         var af = try Io.Dir.cwd().createFileAtomic(io, path, .{ .replace = true });
         defer af.deinit(io);
-        try af.file.writeStreamingAll(io, bytes);
+        var buf: [16384]u8 = undefined;
+        var file = af.file.writer(io, &buf);
+        var json_writer: std.json.Stringify = .{ .writer = &file.interface };
+        try json_writer.beginObject();
+        var it = self.map.iterator();
+        while (it.next()) |e| if (persistent(e.key_ptr.*)) {
+            try json_writer.objectField(e.key_ptr.*);
+            try json_writer.write(e.value_ptr.data);
+            if (file.logicalPos() >= 128 * 1024 * 1024 - 1) return error.SnapshotTooLarge;
+        };
+        try json_writer.endObject();
+        try file.flush();
         try af.replace(io);
         self.dirty = false;
     }
     pub fn deinit(self: *Store) void {
         var it = self.map.iterator();
         while (it.next()) |e| {
-            heap.free(e.key_ptr.*);
-            e.value_ptr.free();
+            self.map.allocator.free(e.key_ptr.*);
+            e.value_ptr.free(self.map.allocator);
         }
         self.map.deinit();
     }
@@ -213,24 +231,32 @@ pub const Store = struct {
         const prior = if (existing) |old| k.len + old.data.len + old.mime.len else 0;
         const total = self.retained - prior + k.len + d.len + mime.len;
         if (total > 512 * 1024 * 1024 or (existing == null and self.map.count() >= 100000)) return error.StoreFull;
-        const data = try heap.dupe(u8, d);
-        errdefer heap.free(data);
-        const typ = try heap.dupe(u8, mime);
-        errdefer heap.free(typ);
-        const key = try heap.dupe(u8, k);
-        errdefer heap.free(key);
+        const owner = self.map.allocator;
+        const data = try owner.dupe(u8, d);
+        errdefer owner.free(data);
+        const typ = try owner.dupe(u8, mime);
+        errdefer owner.free(typ);
+        const key = try owner.dupe(u8, k);
+        errdefer owner.free(key);
         var hash: [16]u8 = undefined;
         if (starts(k, "s3/") or starts(k, "part/")) std.crypto.hash.Md5.hash(d, &hash, .{}) else hash = @splat(0);
         try self.reserveChange();
         const r = try self.map.getOrPut(key);
         if (r.found_existing) {
-            heap.free(key);
-            if (self.journal) |*log| log.changes.appendAssumeCapacity(.{ .replaced = .{ .key = r.key_ptr.*, .old = r.value_ptr.* } }) else r.value_ptr.free();
+            owner.free(key);
+            if (self.journal) |*log| log.changes.appendAssumeCapacity(.{ .replaced = .{ .key = r.key_ptr.*, .old = r.value_ptr.* } }) else r.value_ptr.free(owner);
         } else if (self.journal) |*log| log.changes.appendAssumeCapacity(.{ .inserted = key });
-        if (self.snapshot != null and persistent(k)) self.dirty = true;
+        // k may point inside the displaced value. The map owns its key.
+        if (self.snapshot != null and persistent(r.key_ptr.*)) self.dirty = true;
         self.retained = total;
         r.value_ptr.* = .{ .data = data, .mime = typ };
         r.value_ptr.setTag(&("\"".* ++ std.fmt.bytesToHex(hash, .lower) ++ "\"".*)) catch unreachable;
+    }
+    // Use this when nesting or merging user documents. A successful write
+    // must stay within the same shape limits the read path enforces.
+    pub fn saveDocument(self: *Store, k: S, d: S) !void {
+        try checkShape(d);
+        try self.save(k, d);
     }
     pub fn save(self: *Store, k: S, d: S) !void {
         try self.put(k, d, "");
@@ -244,8 +270,8 @@ pub const Store = struct {
             if (self.snapshot != null and persistent(k)) self.dirty = true;
             self.retained -= old.key.len + old.value.data.len + old.value.mime.len;
             if (self.journal) |*log| log.changes.appendAssumeCapacity(.{ .removed = .{ .key = old.key, .old = old.value } }) else {
-                heap.free(old.key);
-                old.value.free();
+                self.map.allocator.free(old.key);
+                old.value.free(self.map.allocator);
             }
         }
     }
@@ -304,8 +330,10 @@ pub fn has(q: S, name: S) bool {
     }
     return false;
 }
-pub fn parse(a: A, s: S) !V {
-    // Bound recursion when re-serializing dynamically typed JSON.
+// Bound recursive re-serialization as well as expansion of dense arrays
+// into dynamic JSON nodes. Ignore escapes and punctuation in string values.
+fn checkShape(s: S) !void {
+    var nodes: usize = 0;
     var depth: usize = 0;
     var quoted = false;
     var escape = false;
@@ -321,10 +349,14 @@ pub fn parse(a: A, s: S) !V {
         if (c == '"') quoted = !quoted;
         if (quoted) continue;
         if (c == '[' or c == '{') depth += 1;
-        if (depth > 64) return error.Invalid;
+        if (c == '[' or c == '{' or c == ',') nodes += 1;
+        if (depth > 64 or nodes > 262144) return error.Invalid;
         if (c == ']' or c == '}') depth -|= 1;
     }
-    return std.json.parseFromSliceLeaky(V, a, s, .{});
+}
+pub fn parse(a: A, s: S) !V {
+    try checkShape(s);
+    return std.json.parseFromSliceLeaky(V, a, s, .{ .allocate = .alloc_always });
 }
 pub fn encode(a: A, v: anytype) !S {
     return std.json.Stringify.valueAlloc(a, v, .{});
@@ -493,4 +525,56 @@ pub fn decodeToken(a: A, token: S) !S {
     const bytes = try a.alloc(u8, try dec.calcSizeForSlice(raw));
     try dec.decode(bytes, raw);
     return bytes;
+}
+
+fn allocationTrial(owner: A) !void {
+    const t = std.testing;
+    var db = Store{ .map = .init(owner), .snapshot = "snapshot" };
+    defer db.deinit();
+    try db.put("ddb/first", "previous", "type");
+    db.dirty = false;
+    const retained = db.retained;
+    var arena = std.heap.ArenaAllocator.init(owner);
+    defer arena.deinit();
+    db.begin(arena.allocator());
+    const changes = struct {
+        fn apply(store: *Store) !void {
+            try store.put("ddb/first", "replacement", "new-type");
+            try store.remove("ddb/first");
+            try store.save("ddb/first", "third");
+            for (0..13) |i| {
+                var buf: [24]u8 = undefined;
+                try store.save(try std.fmt.bufPrint(&buf, "item/{d}", .{i}), "data");
+            }
+            try store.remove("item/3");
+        }
+    };
+    changes.apply(&db) catch |err| {
+        db.finish(false);
+        try t.expect(!db.dirty);
+        try t.expectEqual(retained, db.retained);
+        try t.expectEqual(1, db.map.count());
+        try t.expectEqualStrings("previous", db.get("ddb/first").?);
+        try t.expectEqualStrings("type", db.map.get("ddb/first").?.mime);
+        return err;
+    };
+    db.finish(true);
+    try t.expect(db.dirty);
+    try t.expectEqual(13, db.map.count());
+    try t.expectEqualStrings("third", db.get("ddb/first").?);
+}
+
+test "rollback and release ownership at every allocation failure" {
+    try std.testing.checkAllAllocationFailures(std.testing.allocator, allocationTrial, .{});
+}
+
+test "overwriting an entry accepts a key borrowed from its displaced data" {
+    var db = Store{ .snapshot = "snapshot" };
+    defer db.deinit();
+    try db.save("ddb/one", "ddb/one");
+    const key = db.get("ddb/one").?;
+    db.dirty = false;
+    try db.save(key, "new");
+    try std.testing.expect(db.dirty);
+    try std.testing.expectEqualStrings("new", db.get("ddb/one").?);
 }

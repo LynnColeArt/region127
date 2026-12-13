@@ -8,7 +8,6 @@ const signing = @import("signing.zig");
 const Io = c.Io;
 const A = c.A;
 const S = c.S;
-const heap = c.heap;
 const Store = c.Store;
 const eq = c.eq;
 const starts = c.starts;
@@ -61,7 +60,17 @@ fn serve(io: Io, db: *Store, stream: Io.net.Stream, entry: *Pool.Entry, timeout_
     var rd = stream.reader(io, &input);
     var wr = stream.writer(io, &output);
     var server = std.http.Server.init(&rd.interface, &wr.interface);
-    var arena = std.heap.ArenaAllocator.init(heap);
+    // Bound arena growth from decoded JSON, listings, and transformed data.
+    // A connection has a single worker and reuses at most 64 KiB of its arena.
+    var backing: std.heap.DebugAllocator(.{
+        .enable_memory_limit = true,
+        .thread_safe = false,
+        .stack_trace_frames = 0,
+        .safety = true,
+    }) = .init;
+    backing.requested_memory_limit = 256 * 1024 * 1024;
+    defer _ = backing.deinit();
+    var arena = std.heap.ArenaAllocator.init(backing.allocator());
     defer arena.deinit();
     const a = arena.allocator();
     while (true) {
@@ -90,6 +99,7 @@ fn serve(io: Io, db: *Store, stream: Io.net.Stream, entry: *Pool.Entry, timeout_
         while (it.next()) |line| {
             if (line.len == 0) break;
             const h = body.header(line) catch return reject(&req, .bad_request);
+            if (!std.unicode.utf8ValidateSlice(h.value)) return reject(&req, .bad_request);
             if (std.ascii.eqlIgnoreCase(h.name, "transfer-encoding") and !eq(h.value, "chunked")) return reject(&req, .bad_request);
             if (std.ascii.eqlIgnoreCase(h.name, "host")) {
                 if (host or h.value.len == 0) return reject(&req, .bad_request);
@@ -129,7 +139,7 @@ fn serve(io: Io, db: *Store, stream: Io.net.Stream, entry: *Pool.Entry, timeout_
         }
         entry.disarm();
         var res = route(r, db, a, io) catch |err| switch (err) {
-            error.OutOfMemory => return err,
+            error.OutOfMemory => return reject(&req, .service_unavailable),
             error.StoreFull => try failure(a, .service_unavailable, "StoreFull"),
             else => try failure(a, .bad_request, "InvalidRequest"),
         };
@@ -234,7 +244,7 @@ test "DynamoDB and EventBridge snapshots restore across store lifetimes" {
         try db.save("item/example/key", "{\"pk\":{\"S\":\"1\"}}");
         try db.save("bus/test", "{\"Name\":\"test\"}");
         try db.save("bucket/volatile", "");
-        try db.flush(io, a);
+        try db.flush(io);
     }
     var db = Store{ .snapshot = path };
     defer db.deinit();

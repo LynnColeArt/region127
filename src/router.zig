@@ -121,7 +121,7 @@ pub fn route(r: Request, db: *Store, a: A, io: Io) !Response {
         try response.add(a, "x-amzn-RequestId", try c.uuid(a, io));
     }
     if (@intFromEnum(response.status) < 400) {
-        db.flush(io, a) catch |err| {
+        db.flush(io) catch |err| {
             std.log.err("snapshot failed: {s}", .{@errorName(err)});
             return failure(a, .internal_server_error, "SnapshotFailed");
         };

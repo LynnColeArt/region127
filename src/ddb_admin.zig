@@ -120,6 +120,6 @@ pub fn update(db: *c.Store, a: A, req: V, io: c.Io) !c.Response {
     }
     try desc.object.put(a, "ItemCount", .{ .integer = @intCast(items.len) });
     try db.save(try c.join(a, &.{ "ddb", name }), try c.encode(a, primary));
-    try db.save(try c.join(a, &.{ "schema", name }), try c.encode(a, desc));
+    try db.saveDocument(try c.join(a, &.{ "schema", name }), try c.encode(a, desc));
     return c.json(a, .{ .TableDescription = desc });
 }
