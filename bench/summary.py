@@ -32,6 +32,12 @@ def read(path, rounds):
             raise SystemExit("Invalid latency quantiles")
         if not 0 < float(r["ops_s"]) < math.inf or not 0 < float(r["startup_ms"]) < math.inf:
             raise SystemExit("Invalid throughput or startup time")
+        if int(r["bytes"]) <= 0:
+            raise SystemExit("Invalid artifact size")
+        if r.get("host_busy_pct") and not 0 <= float(r["host_busy_pct"]) <= 100:
+            raise SystemExit("Invalid CPU utilization")
+        if r.get("peak_rss_kib") and int(r["peak_rss_kib"]) < max(int(r["initial_rss_kib"]), int(r["final_rss_kib"])):
+            raise SystemExit("Resident high-water mark is below a reading")
     return rows
 
 
@@ -45,7 +51,9 @@ def main():
         server = [r for r in rows if r["server"] == name]
         size, = {int(r["bytes"]) for r in server}
         print(f"{name} {size:,} bytes", end="")
-        for field in ("startup_ms", "initial_rss_kib", "final_rss_kib", "peak_rss_kib"):
+        for field in ("startup_ms", "initial_rss_kib", "final_rss_kib", "peak_rss_kib", "host_busy_pct"):
+            if field not in server[0]:
+                continue
             values = []
             for i in range(1, rounds + 1):
                 value, = {r[field] for r in server if r["round"] == str(i)}
@@ -57,6 +65,7 @@ def main():
     print("| Operation | Clients | Zig | Go | Java | Zig / Go | Zig / Java |")
     print("|---|---:|---:|---:|---:|---:|---:|")
     ratios = {"go": [], "java": []}
+    wins = {name: [] for name in ratios}
     for op, n in CASES:
         cells, rates = [], {}
         for name in SERVERS:
@@ -67,6 +76,11 @@ def main():
             rate, p50, p95 = [MEDIAN(float(row[key]) for row in group) for key in ("ops_s", "p50_us", "p95_us")]
             rates[name] = rate
             cells.append(f"{rate:,.0f} ({p50:.1f} / {p95:.1f})")
+            trials = {row["round"]: float(row["ops_s"]) for row in group}
+            if name == "zig":
+                baseline = trials
+            else:
+                wins[name].append(sum(baseline[i] > v for i, v in trials.items()))
         for name in ratios:
             if name in rates:
                 ratio = rates["zig"] / rates[name]
@@ -77,6 +91,8 @@ def main():
         print(f"| {op} | {n} | {' | '.join(cells)} |")
     for name, values in ratios.items():
         print(f"Zig led {name} in {sum(x > 1 for x in values)} of {len(values)} median throughput comparisons.")
+        print(f"Zig led in all {rounds} rounds in {wins[name].count(rounds)} cases and "
+              f"in zero rounds in {wins[name].count(0)} cases.")
 
 
 if __name__ == "__main__":

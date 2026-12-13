@@ -2,6 +2,7 @@
 import argparse
 import csv
 import http.client
+import json
 import os
 from pathlib import Path
 import socket
@@ -19,6 +20,42 @@ def memory(pid):
         return "", ""
     values = {row.split(":")[0]: row.split()[1] for row in rows if row.startswith(("VmRSS:", "VmHWM:"))}
     return values.get("VmRSS", ""), values.get("VmHWM", "")
+
+
+def cpu_counters():
+    """Linux system-wide busy/total ticks, including the benchmark itself."""
+    try:
+        with Path("/proc/stat").open() as file:
+            fields = file.readline().split()
+        # Exclude guest counters because they are included in user and nice.
+        ticks = [int(n) for n in fields[1:9]]
+        return sum(ticks) - ticks[3] - ticks[4], sum(ticks)
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def cpu_percent(start, end):
+    if not start or not end or end[1] <= start[1]:
+        return ""
+    return f"{100 * (end[0] - start[0]) / (end[1] - start[1]):.2f}"
+
+
+def probe_vectors(addr):
+    """Distinguish a missing service from a measured zero after the last timing."""
+    conn = http.client.HTTPConnection(addr, timeout=10)
+    try:
+        conn.request("POST", "/", json.dumps({"vectorBucketName": "samples"}), {
+            "Content-Type": "application/x-amz-json-1.0",
+            "X-Amz-Target": "S3Vectors.CreateVectorBucket",
+        })
+        response = conn.getresponse()
+        result = json.loads(response.read())
+        code = result.get("__type", "supported")
+        print(f"Java S3Vectors.CreateVectorBucket returned {response.status} {code}", file=sys.stderr)
+        if response.status != 404 or code != "UnknownOperationException":
+            raise RuntimeError("Review the vector comparison for this version of Floci")
+    finally:
+        conn.close()
 
 
 def ready(proc, addr, start):
@@ -57,15 +94,19 @@ def run(args, name, trial, size, out):
         try:
             startup = ready(proc, addr, start)
             initial, _ = memory(proc.pid)
+            before = cpu_counters()
             rows = sp.check_output([args.driver, addr, str(args.count), name, str(trial)],
                                    text=True, cwd=tmp, timeout=1200)
+            busy = cpu_percent(before, cpu_counters())
             rss, peak = memory(proc.pid)
+            if name == "java" and trial == args.rounds:
+                probe_vectors(addr)
             if proc.poll() is not None:
                 raise ChildProcessError(f"server exited with {proc.returncode}")
             for row in csv.reader(rows.splitlines()):
-                out.writerow([trial, name, size, *row, f"{startup:.3f}", initial, rss, peak])
+                out.writerow([trial, name, size, *row, f"{startup:.3f}", initial, rss, peak, busy])
             sys.stdout.flush()
-            print(f"Finished {name} in {time.monotonic()-start:.1f}s", file=sys.stderr, flush=True)
+            print(f"Finished {name} in {time.monotonic()-start:.1f}s (host busy {busy}%)", file=sys.stderr, flush=True)
         except Exception:
             log.seek(max(0, log.tell() - 4000))
             print(log.read().decode(errors="replace"), file=sys.stderr)
@@ -92,7 +133,7 @@ def main():
              "java": sum(f.stat().st_size for f in args.java.rglob("*") if f.is_file())}
     out = csv.writer(sys.stdout, lineterminator="\n")
     out.writerow("round server bytes op clients operations requests ops_s p50_us p95_us p99_us "
-                 "startup_ms initial_rss_kib final_rss_kib peak_rss_kib".split())
+                 "startup_ms initial_rss_kib final_rss_kib peak_rss_kib host_busy_pct".split())
     order = list(sizes)
     for i in range(args.rounds):
         for name in order[i % 3:] + order[:i % 3]:
