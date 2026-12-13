@@ -19,6 +19,7 @@ fn keyMessage(db: *c.Store, a: A, op: S, req: V) !S {
         if (keys == .object and !keys.object.contains(table.primary.names[0]) and c.get(req, "IndexName") == .null) {
             return c.fmt(a, "Query condition missed key schema element: {s}", .{table.primary.names[0]});
         }
+        if (keys == .object) return "Query key condition not supported";
         return generic;
     }
     const item = c.get(req, if (eq(op, "PutItem")) "Item" else "Key");
@@ -67,6 +68,22 @@ pub fn reason(db: *c.Store, a: A, op: S, req: V, err: anyerror) !S {
         error.InvalidKey => return keyMessage(db, a, op, req),
         error.InvalidSchema => return schemaMessage(a, req),
         error.InvalidReturnCapacity => return "ReturnConsumedCapacity must be INDEXES | TOTAL | NONE",
+        error.InvalidReturnValues => return "ReturnValues must be NONE | ALL_OLD | ALL_NEW | UPDATED_OLD | UPDATED_NEW",
+        error.UnsupportedKeyCondition => return "Query key condition not supported",
+        error.KeyOperandCount => return bad ++ "Operator used in KeyConditions needs one operand",
+        error.BetweenOperandCount => return bad ++ "Operator used in KeyConditions needs two operands",
+        error.ConditionTypeMismatch => return bad ++ "Condition parameter type does not match schema type",
+        error.OverlappingPaths => return if (eq(op, "UpdateItem"))
+            "Invalid UpdateExpression: Two document paths overlap with each other"
+        else
+            "Invalid ProjectionExpression: Two document paths overlap with each other",
+        error.InvalidSelect => {
+            const select = c.text(req, "Select");
+            if (eq(select, "COUNT")) return bad ++ "Select type COUNT requires that no projection expression be specified";
+            if (eq(select, "SPECIFIC_ATTRIBUTES")) return bad ++ "Select type SPECIFIC_ATTRIBUTES requires a projection expression";
+            if (eq(select, "ALL_PROJECTED_ATTRIBUTES")) return bad ++ "Select type ALL_PROJECTED_ATTRIBUTES is only supported for Queries with an IndexName";
+            return c.fmt(a, "1 validation error detected: Value '{s}' at 'select' failed to satisfy constraint: Member must satisfy enum value set: [ALL_ATTRIBUTES, ALL_PROJECTED_ATTRIBUTES, COUNT, SPECIFIC_ATTRIBUTES]", .{select});
+        },
         error.InvalidIndex => return c.fmt(a, "The table does not have the specified index: {s}", .{c.text(req, "IndexName")}),
         error.ConsistentIndex => return "Consistent reads are not supported on global secondary indexes",
         error.InvalidExpression => {

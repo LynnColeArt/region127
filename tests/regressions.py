@@ -81,6 +81,35 @@ class DynamoDBCorrections(Case):
         self.call("CreateTable", TableName=TABLE, AttributeDefinitions=definitions(pk="S", sk="N"),
                   KeySchema=schema("pk", "sk"))
 
+    def test_nested_condition_projection_and_attribute_copy(self):
+        from test_ddb import put, spec, PK
+        nested = {"M": {"label": {"S": "keep"}, "unselected": {"BOOL": True}}}
+        items = {"L": [{"N": "1"}, {"S": "value"}]}
+        original = put(1, nested=nested, lst=items, title={"S": "hello"})
+        self.call("PutItem", **original)
+        self.call("PutItem", **original, ConditionExpression="attribute_exists(nested.label) AND attribute_exists(lst[1])")
+        chosen = self.call("GetItem", **spec(1, ProjectionExpression="lst[1],nested.label"))["Item"]
+        self.assertEqual(chosen, {"lst": {"L": [{"S": "value"}]}, "nested": {"M": {"label": {"S": "keep"}}}})
+        for rv in ("ALL_NEW", "ALL_OLD", "UPDATED_NEW", "UPDATED_OLD", "NONE"):
+            self.call("PutItem", **original)
+            result = self.call("UpdateItem", **spec(1, UpdateExpression="SET title = pk", ReturnValues=rv))
+            new_title = PK if rv.endswith("NEW") else original["Item"]["title"]
+            expected = {"title": new_title} if rv.startswith("UPDATED") else dict(original["Item"], title=new_title)
+            self.assertEqual(result, {} if rv == "NONE" else {"Attributes": expected})
+        transaction = self.call("TransactGetItems", TransactItems=[dict(Get=spec(1, ProjectionExpression="title")),
+                                                                    dict(Get=spec(9))])
+        self.assertEqual(transaction["Responses"], [{"Item": {"Item": {"title": PK}}}, {}])
+
+    def test_malformed_nonkey_attributes_cannot_overwrite_data(self):
+        from test_ddb import put, spec
+        original = put(1, value={"S": "original"})
+        self.call("PutItem", **original)
+        invalid = [{"N": "not a number"}, {"NS": ["1", "1.0"]}, {"SS": ["a", "a"]},
+                   {"NULL": False}, {"B": "invalid!"}]
+        for bad in invalid:
+            self.fault("PutItem", "ValidationException", **put(1, value=bad))
+            self.assertEqual(self.call("GetItem", **spec(1)), {"Item": original["Item"]})
+
     def test_transaction_sdk_shape_and_rollback(self):
         from test_ddb import put, spec
         first = dict(Put=put(1, title={"S": "one"}))

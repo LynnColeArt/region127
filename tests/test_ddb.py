@@ -92,6 +92,33 @@ class DynamoDB(Case):
                                    ConditionExpression="attribute_exists(pk)")["Attributes"], new["Item"])
         self.assertEqual(self.call("GetItem", **spec(1)), {})
 
+    def test_query_operators_and_validation_messages(self):
+        self.create()
+        for i in (3, 2, 1):
+            self.call("PutItem", **put(i))
+        query = dict(TableName=TABLE, KeyConditions={"pk": comparison("eq", PK)})
+        for op, values, expected in [
+            ("EQ", [2], [2]), ("LT", [2], [1]), ("LE", [2], [1, 2]),
+            ("GT", [2], [3]), ("GE", [2], [2, 3]), ("between", [1, 2], [1, 2]),
+        ]:
+            query["KeyConditions"]["sk"] = comparison(op, *[{"N": str(i)} for i in values])
+            rows = self.call("Query", **query)["Items"]
+            self.assertEqual(rows, [key(i) for i in expected])
+        for invalid in [comparison("OTHER", PK), comparison("BETWEEN", {"N": "2"}), comparison("EQ"),
+                        comparison("NE", {"N": "1"}), comparison("BEGINS_WITH", {"N": "2"}),
+                        comparison("EQ", {"S": "wrong"})]:
+            query["KeyConditions"]["sk"] = invalid
+            self.fault("Query", "ValidationException", **query)
+        del query["KeyConditions"]["sk"]
+        for options in [{"Select": "ALL_PROJECTED_ATTRIBUTES"}, {"Select": "SPECIFIC_ATTRIBUTES"},
+                        {"Select": "wrong"}, {"Select": "COUNT", "ProjectionExpression": "pk"},
+                        {"QueryFilter": {"sk": comparison("EQ", {"N": "1"})}}]:
+            self.fault("Query", "ValidationException", **query, **options)
+        self.fault("GetItem", "ValidationException", **spec(1, ProjectionExpression="pk,pk"))
+        self.fault("UpdateItem", "ValidationException", **spec(1, UpdateExpression="SET title = pk",
+                                                              ReturnValues="wrong"))
+        self.assertEqual(self.call("GetItem", **spec(1))["Item"], key(1))
+
     def test_query_numeric_order_and_filtered_page(self):
         self.create()
         for n in [10, 1, -2, 2]:

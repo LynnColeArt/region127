@@ -17,7 +17,7 @@ The [matrix](tests/operations.py) requires each of the **101 operation names** b
 | S3 Vectors | 14 | `CreateVectorBucket`, `CreateVectorIndex`, `DeleteVectorBucket`, `DeleteVectorIndex`, `DeleteVectors`, `GetVectorBucket`, `GetVectorIndex`, `GetVectors`, `ListVectorBuckets`, `ListVectorIndexes`, `ListVectors`, `PutVectors`, `QueryVectors`, `SearchVectors` |
 | Lambda | 6 | `CreateFunction`, `DeleteFunction`, `GetFunction`, `DownloadCode`, `Invoke`, `ListFunctions` |
 
-The same **55 scenarios** produced **734 matched responses from each server** per build mode. This includes happy paths, errors, empty JSON requests, paging, restarts, timeouts and asynchronous work. [The differential test](tests/parity.py) starts fresh processes, checks fixture assertions and compares the response records within each test.
+The same **56 scenarios** produced **758 matched responses from each server** per build mode. This includes happy paths, errors, empty JSON requests, paging, restarts, timeouts and asynchronous work. [The differential test](tests/parity.py) starts fresh processes, checks fixture assertions and compares the response records within each test.
 
 - It compares service, operation, method, HTTP status, application headers and decoded bodies. Generated identifiers, clocks, host addresses, temporary filenames and opaque tokens are normalized. Tests use returned handles to fetch subsequent pages, read messages or finish uploads.
 - JSON object field order is immaterial. The comparison decodes embedded JSON in selected fields and rounds floating-point responses to six decimal places. XML comparison uses local element names and values, preserving repeated-element order. It ignores namespace spelling, attributes and the order between unrelated siblings.
@@ -41,6 +41,7 @@ The SDK examples in [Python](tests/sdk.py) and [Go](tests/go-sdk/sdk_test.go) us
 - **S3** supports `ListBuckets` at `GET /`. The reference executable returns `NoSuchBucket` there. A boto3 test covers listing the created bucket.
 - **DynamoDB** adds `DescribeTable`, `ListTables`, `UpdateTable`, `DeleteTable`, `Scan`, `BatchGetItem`, `BatchWriteItem`, `TagResource`, `UntagResource`, `ListTagsOfResource` and `ExecuteStatement`. The statement parser supports a subset of SELECT, INSERT, UPDATE and DELETE, including typed parameters, key predicates and paging. The [extension tests](tests/extensions.py) show the supported forms.
 - **DynamoDB updates** accept `SET title = :t` with a bound `:t` value. The reference rejects this expression. Its separate 14-test smoke run has 13 passes and one narrowly matched expected failure. The Zig smoke test requires success. Numbers used in key ordering and arithmetic retain decimal precision.
+- **DynamoDB documents** support nested projection and condition paths, attribute-to-attribute updates and projected transactional reads. For example, projecting `title` in `TransactGetItems` can trigger a Go HTTP 500. Zig returns the projected value. Zig also checks non-key values for malformed numbers, duplicate set members, invalid binary encoding and invalid NULL markers before accepting a write. [Regression tests](tests/regressions.py) cover these cases.
 - **SQS** adds JSON protocol support, `GetQueueUrl`, `ListQueues`, `GetQueueAttributes`, `SetQueueAttributes`, `ChangeMessageVisibility`, `PurgeQueue` and `DeleteQueue`. The JSON and Query clients share queues, messages, receipts, delay and visibility state.
 - **S3 Vectors** resumes after the last returned key so a page boundary does not omit the first unreturned item. The tests check replacements, distance ties and sorted results.
 - **Data handling** uses a Zig snapshot and an offline Go importer. The [migration tests](tests/migration.py) build real Go snapshots, verify data after a Zig restart, reject damaged inputs and check that existing files are preserved. Flocizig defaults to volatile storage. It never opens the Go files for live writes.
@@ -67,22 +68,22 @@ The [embedded error catalog](src/errmap.zig) provides 108 canonical codes. Its f
 
 ## Verification
 
-The [test runner](tests/check.py) combines the following checks for each Zig build. The counts below apply to each build separately. The 734 HTTP comparisons are part of the shared scenarios.
+The [test runner](tests/check.py) combines the following checks for each Zig build. The counts below apply to each build separately. The 758 HTTP comparisons are part of the shared scenarios.
 
 | Group | Tests |
 | --- | ---: |
 | Zig unit and ownership checks | 41 |
-| Shared scenarios against Zig and Go | 55 |
+| Shared scenarios against Zig and Go | 56 |
 | Snapshot conversion | 3 |
 | HTTP smoke | 14 |
 | Input and storage safety | 4 |
-| Correctness regressions | 15 |
+| Correctness regressions | 17 |
 | Transport and listener options | 9 |
 | Generated inputs and concurrency | 6 |
 | Additional DynamoDB and SQS operations | 10 |
 | boto3 | 15 |
 | AWS SDK for Go v2 | 8 |
-| **Total per mode** | **180** |
+| **Total per mode** | **183** |
 
 Unit tests run with Zig's leak-checking allocator, inject allocation failures into store mutations and exercise cross-request data lifetimes. Eight [allocation failure tests](src/allocation_test.zig) fail each allocation in turn during a representative request to each service and check that the original state remains readable afterwards. Integration tests check rollback on snapshot failure, simultaneous transaction readers, overwrites during response transmission, hostile ZIP paths, runtime timeouts, oversized bodies and malformed requests. These checks sample many inputs. They cannot establish equivalence for every request, timing or failure mode.
 

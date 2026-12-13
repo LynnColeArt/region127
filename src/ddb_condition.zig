@@ -130,10 +130,10 @@ const Check = struct {
         try op.count(values.items.len);
         return .{ .op = op, .lhs = lhs, .rhs = values.items };
     }
-    fn legacy(a: A, name: S, spec: V) !Check {
+    fn legacy(a: A, name: S, spec: V, key_condition: bool) !Check {
         if (spec != .object) return error.InvalidExpression;
         const lhs = Operand{ .path = try paths.root(a, name) };
-        if (spec.object.contains("Value") or spec.object.contains("Exists")) {
+        if (!key_condition and (spec.object.contains("Value") or spec.object.contains("Exists"))) {
             if (spec.object.contains("ComparisonOperator")) return error.InvalidExpression;
             const exists = spec.object.get("Exists") orelse V{ .bool = true };
             if (exists != .bool) return error.InvalidExpression;
@@ -144,8 +144,19 @@ const Check = struct {
             }
             return .{ .lhs = lhs, .op = if (exists.bool) .NOT_NULL else .NULL };
         }
-        const op = std.meta.stringToEnum(Operator, try c.str(spec, "ComparisonOperator")) orelse return error.InvalidExpression;
+        const comparison = c.text(spec, "ComparisonOperator");
+        var upper: [32]u8 = undefined;
+        const operator = if (key_condition and comparison.len <= upper.len) std.ascii.upperString(&upper, comparison) else comparison;
+        const op = std.meta.stringToEnum(Operator, operator) orelse {
+            if (key_condition) return error.UnsupportedKeyCondition;
+            return error.InvalidExpression;
+        };
         const list: []const V = if (spec.object.contains("AttributeValueList")) try c.array(spec, "AttributeValueList") else &.{};
+        if (key_condition) switch (op) {
+            .EQ, .LE, .LT, .GE, .GT, .BEGINS_WITH => if (list.len != 1) return error.KeyOperandCount,
+            .BETWEEN => if (list.len != 2) return error.BetweenOperandCount,
+            else => return error.UnsupportedKeyCondition,
+        };
         try op.count(list.len);
         const rhs = try a.alloc(Operand, list.len);
         for (list, rhs) |v, *r| {
@@ -198,7 +209,7 @@ pub fn read(a: A, req: V, expr: S, legacy: S) !Condition {
         var it = v.object.iterator();
         var first = true;
         while (it.next()) |kv| {
-            try result.program.append(a, .{ .check = try Check.legacy(a, kv.key_ptr.*, kv.value_ptr.*) });
+            try result.program.append(a, .{ .check = try Check.legacy(a, kv.key_ptr.*, kv.value_ptr.*, eq(legacy, "KeyConditions")) });
             if (!first) try result.program.append(a, if (eq(op, "AND")) .both else .either);
             first = false;
         }
@@ -225,33 +236,46 @@ pub fn matches(self: Condition, a: A, item: V) !bool {
     return stack[0];
 }
 
-pub fn validateFilter(self: Condition, names: [2]S) !void {
+pub fn filterKey(self: Condition, names: [2]S) ?S {
     for (self.program.items) |inst| if (inst == .check) {
-        if (inst.check.lhs.isKey(names)) return error.InvalidFilter;
-        for (inst.check.rhs) |op| if (op.isKey(names)) return error.InvalidFilter;
+        if (inst.check.lhs.isKey(names)) return inst.check.lhs.path[0].name;
+        for (inst.check.rhs) |op| if (op.isKey(names)) return op.path[0].name;
     };
+    return null;
 }
 pub fn validateKeys(self: Condition, a: A, names: [2]S, types: [2]?val.Kind) !void {
-    var seen = [_]bool{ false, false };
+    // Resolve the primary and sort predicates before checking values.
+    // A missing partition key takes precedence over a malformed sort key.
+    var parts = [_]?Check{ null, null };
+    var unsupported = false;
     for (self.program.items) |inst| switch (inst) {
         .both => {},
         .check => |check| {
-            if (check.lhs.size or check.lhs.path.len != 1 or !check.lhs.isKey(names)) return error.InvalidKey;
+            if (check.lhs.size or check.lhs.path.len != 1 or !check.lhs.isKey(names)) {
+                unsupported = true;
+                continue;
+            }
             const idx: usize = if (eq(check.lhs.path[0].name, names[0])) 0 else 1;
-            if (seen[idx] or (idx == 0 and check.op != .EQ)) return error.InvalidKey;
-            seen[idx] = true;
-            switch (check.op) {
-                .EQ, .LT, .LE, .GT, .GE, .BETWEEN, .BEGINS_WITH => {},
-                else => return error.InvalidKey,
-            }
-            for (check.rhs) |value| {
-                _ = try val.key(a, value.value, types[idx], if (idx == 0) 2048 else 1024);
-                if (check.op == .BEGINS_WITH and try val.kind(value.value) == .N) return error.InvalidKey;
-            }
+            if (parts[idx] != null) return error.UnsupportedKeyCondition;
+            parts[idx] = check;
         },
-        else => return error.InvalidKey,
+        else => return error.UnsupportedKeyCondition,
     };
-    if (!seen[0]) return error.InvalidKey;
+    if (parts[0] == null) return error.InvalidKey;
+    if (unsupported or parts[0].?.op != .EQ) return error.UnsupportedKeyCondition;
+    for (parts, 0..) |part, idx| {
+        const check = part orelse continue;
+        switch (check.op) {
+            .EQ, .LT, .LE, .GT, .GE, .BETWEEN, .BEGINS_WITH => {},
+            else => return error.UnsupportedKeyCondition,
+        }
+        for (check.rhs) |value| {
+            const actual = try val.kind(value.value);
+            if ((types[idx] != null and types[idx].? != actual) or (check.op == .BEGINS_WITH and actual == .N))
+                return error.ConditionTypeMismatch;
+            _ = try val.key(a, value.value, types[idx], if (idx == 0) 2048 else 1024);
+        }
+    }
 }
 
 test "precedence, range checks and nested condition functions" {

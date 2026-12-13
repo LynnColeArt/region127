@@ -126,7 +126,9 @@ pub fn run(db: *c.Store, a: A, table: Table, req: V, scan: bool) !c.Response {
     const filter = try Condition.read(a, req, "FilterExpression", if (scan) "ScanFilter" else "QueryFilter");
     if (!scan) {
         try condition.validateKeys(a, keys.names, keys.types);
-        try filter.validateFilter(keys.names);
+        if (filter.filterKey(keys.names)) |name| {
+            return @import("dynamodb.zig").invalid(a, try c.fmt(a, "Filter Expression can only contain non-primary key attributes: Primary key attribute: {s}", .{name}));
+        }
     } else if (condition.program.items.len > 0) return error.InvalidExpression;
     const projection = try index.fields(a, req, table.primary);
     const count_only = eq(c.text(req, "Select"), "COUNT");
