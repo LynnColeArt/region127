@@ -41,6 +41,7 @@ pub const Response = struct {
 pub const Entry = struct {
     data: S,
     mime: S,
+    modified_ms: i64 = 0,
     tag: [40]u8 = undefined,
     len: usize = 0,
     pub fn setTag(self: *Entry, value: S) !void {

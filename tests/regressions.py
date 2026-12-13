@@ -132,3 +132,25 @@ class DynamoDBCorrections(Case):
         self.call("DeleteTable", TableName=TABLE)
         self.assertEqual(self.call("ListTables")["TableNames"], [])
         self.fault("DescribeTable", "ResourceNotFoundException", TableName=TABLE)
+
+
+class S3Corrections(Case):
+    def test_reject_bad_framing_and_xml_without_modifying_data(self):
+        self.request("PUT", "/samples")
+        self.request("PUT", "/samples/file", b"original")
+        for bad in (b"2\r\nxx\r\n", b"0\r\n\r\ntrailing", b"1000000\r\nbytes"):
+            self.request("PUT", "/samples/file", bad, {"Content-Encoding": "aws-chunked"}, 400)
+        self.request("POST", "/samples?delete",
+                     b"<Delete><Object><Key>file</Key></Object><Object><Key>&bad;</Key></Object></Delete>", status=400)
+        self.assertEqual(self.request("GET", "/samples/file")[1], b"original")
+        self.request("GET", "/samples/file?response-content-type=text/plain%0d%0ax-new:foo", status=400)
+        self.request("PUT", "/samples/file", b"raw", {"Content-Encoding": "custom"})
+        self.assertEqual(self.request("GET", "/samples/file")[0].getheader("Content-Encoding"), "custom")
+
+    def test_upload_is_scoped_to_key(self):
+        from xml.etree import ElementTree as ET
+        self.request("PUT", "/uploads")
+        _, raw = self.request("POST", "/uploads/name?uploads")
+        upload = ET.fromstring(raw).findtext(".//{*}UploadId")
+        self.request("DELETE", "/uploads/other?uploadId=" + upload, status=404)
+        self.request("GET", "/uploads/name?uploadId=" + upload)

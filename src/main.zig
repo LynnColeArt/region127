@@ -43,7 +43,7 @@ fn dispatch(db: *Store, a: A, io: Io, r: Request, svc: Service) !Response {
     switch (svc) {
         .lambda => return @import("lambda.zig").handle(db, a, r.method, r.path, r.body, r.header("x-amz-invocation-type")),
         .sqs => return @import("sqs.zig").handle(db, a, io, r),
-        .s3 => return @import("s3.zig").handle(db, a, r.method, r.path, r.query, r.body, r.contentType(), .{ .range = r.header("range"), .copy = r.header("x-amz-copy-source"), .none = r.header("if-none-match") }),
+        .s3 => return @import("s3.zig").handle(db, a, io, r),
         else => {},
     }
     const target = r.header("x-amz-target");
@@ -94,6 +94,32 @@ fn route(r: Request, db: *Store, a: A, io: Io) !Response {
     }
     return response;
 }
+// Content-Encoding describes the stored S3 representation. Zig's HTTP
+// parser treats unknown representations (including aws-chunked) as an
+// unsupported transfer. Reparse a copy with only that field hidden. The
+// original headers remain visible to the handler. The HTTP framing fields
+// and their validation are unchanged.
+fn receive(server: *std.http.Server, a: A) !std.http.Server.Request {
+    const raw = try server.reader.receiveHead();
+    const Head = std.http.Server.Request.Head;
+    const head = Head.parse(raw) catch |err| switch (err) {
+        error.HttpTransferEncodingUnsupported => blk: {
+            const copy = try a.dupe(u8, raw);
+            var lines = std.mem.splitSequence(u8, raw, "\r\n");
+            var pos = lines.first().len + 2;
+            while (lines.next()) |line| {
+                if (line.len == 0) break;
+                if (std.ascii.startsWithIgnoreCase(line, "content-encoding:")) copy[pos] = 'x';
+                pos += line.len + 2;
+            }
+            break :blk try Head.parse(copy);
+        },
+        else => return err,
+    };
+    if (head.content_length != null and head.transfer_encoding != .none) return error.HttpHeadersInvalid;
+    return .{ .server = server, .head = head, .head_buffer = raw };
+}
+
 fn serve(io: Io, db: *Store, stream: Io.net.Stream) !void {
     defer stream.close(io);
     var input: [16384]u8 = undefined;
@@ -106,7 +132,14 @@ fn serve(io: Io, db: *Store, stream: Io.net.Stream) !void {
     const a = arena.allocator();
     while (true) {
         defer _ = arena.reset(.{ .retain_with_limit = 65536 });
-        var req = try server.receiveHead();
+        var req = receive(&server, a) catch |err| switch (err) {
+            error.HttpConnectionClosing, error.ReadFailed, error.OutOfMemory => return err,
+            else => {
+                try wr.interface.writeAll("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+                try wr.interface.flush();
+                return;
+            },
+        };
         var url = std.mem.splitScalar(u8, req.head.target, '?');
         const raw = url.first();
         if (!starts(raw, "/")) return error.Invalid;
