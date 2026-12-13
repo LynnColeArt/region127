@@ -27,6 +27,7 @@ class SDK(Case):
     def test_s3(self):
         s3 = self.client("s3")
         s3.create_bucket(Bucket="samples")
+        self.assertEqual([b["Name"] for b in s3.list_buckets()["Buckets"]], ["samples"])
         key = dict(Bucket="samples", Key="a b/雪.txt")
         s3.put_object(**key, Body=b"abc", Metadata={"typed": "yes"})
         head = s3.head_object(**key)

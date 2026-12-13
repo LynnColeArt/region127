@@ -45,6 +45,16 @@ class S3(Case):
         self.request("PUT", "/samples?versioning", b"<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>")
         self.assertEqual(self.doc("GET", "/samples?versioning").findtext("Status"), "Enabled")
 
+    def test_object_deletion_and_bucket_access(self):
+        self.request("PUT", "/samples?acl", b"<AccessControlPolicy/>")
+        self.request("PUT", "/samples/hello", b"bye")
+        self.request("DELETE", "/samples/hello", status=204)
+        self.request("DELETE", "/samples/hello", status=204)
+        self.error("GET", "/samples/hello", "NoSuchKey", 404)
+        self.request("DELETE", "/samples", status=204)
+        self.request("HEAD", "/samples", status=404)
+        self.error("GET", "/samples/hello", "NoSuchBucket", 404)
+
     def test_listing_pagination(self):
         for k in ("a&b", "b/x", "b/y", "c c", "d/e", "e"):
             self.request("PUT", "/samples/" + quote(k), k.encode(), {"x-amz-storage-class": "STANDARD_IA"})

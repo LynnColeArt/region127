@@ -24,6 +24,20 @@ class Events(Case):
         self.call("DeleteEventBus", Name="test-b")
         self.fault("DescribeEventBus", "ResourceNotFoundException", Name="test-b")
 
+    def test_restart_keeps_buses_and_rules(self):
+        self.call("CreateEventBus", Name="team")
+        rule = dict(EventBusName="team", Name="change")
+        self.call("PutRule", **rule, EventPattern='{"source":["app"]}', State="DISABLED")
+        listing = dict(EventBusName="team", Rule="change")
+        self.call("PutTargets", **listing,
+                  Targets=[dict(Id="queue", Arn="arn:aws:sqs:us-east-1:000000000000:jobs")])
+        self.assertEqual(len(self.call("ListTargetsByRule", **listing)["Targets"]), 1)
+        self.server.stop()
+        self.server.start()
+        self.assertEqual(self.call("DescribeEventBus", Name="team")["Name"], "team")
+        self.assertEqual(self.call("DescribeRule", **rule)["State"], "DISABLED")
+        self.assertEqual(self.call("ListTargetsByRule", **listing)["Targets"], [])
+
     def test_rule_lifecycle(self):
         for name in ["org", "org/sub"]:
             self.call("CreateEventBus", Name=name)

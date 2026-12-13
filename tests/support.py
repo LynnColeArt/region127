@@ -18,6 +18,8 @@ TARGETS = dict(ddb="DynamoDB_20120810", eventbridge="AWSEvents", kinesis="Kinesi
 
 
 class Server:
+    observer = None
+
     def __init__(self, executable=None, flags=(), persistent=False, env=None):
         self.exe = Path(executable or os.environ.get("SERVER", DEFAULT)).resolve()
         self.tmp = tempfile.TemporaryDirectory()
@@ -88,6 +90,8 @@ class Server:
             data = r.read()
             if status is not None and r.status not in ((status,) if isinstance(status, int) else status):
                 raise AssertionError(f"{method} {path} {headers} got {r.status}, expected {status}: {data[:600]!r}")
+            if Server.observer:
+                Server.observer(self.host, method, path, body, headers or {}, r, data)
             return r, data
         except OSError:
             self.check()
