@@ -168,3 +168,100 @@ test "allocation failures leave no Step Functions execution" {
         \\{"stateMachineArn":"arn:aws:states:us-east-1:000000000000:stateMachine:hello","name":"first","input":"{\"name\":\"world\"}"}
     });
 }
+
+test "S3 reads own one coherent version throughout concurrent replacements" {
+    const Object = struct {
+        const path = "photos/shared";
+        const a_body = "a" ** 8192;
+        const b_body = "b" ** 8192;
+
+        fn write(app: *api.Emulator, start_b: bool, count: usize) !void {
+            var tmp = std.heap.ArenaAllocator.init(t.allocator);
+            defer tmp.deinit();
+            const a = tmp.allocator();
+            for (0..count) |i| {
+                defer _ = tmp.reset(.free_all);
+                const b = if (i % 2 == 0) start_b else !start_b;
+                var req = api.Request{ .method = .PUT, .path = path, .query = "", .body = if (b) b_body else a_body };
+                try req.headers.append(a, .{ .name = "content-type", .value = if (b) "image/b" else "image/a" });
+                try req.headers.append(a, .{ .name = "x-amz-meta-revision", .value = if (b) "two" else "one" });
+                try t.expectEqual(.ok, (try app.request(a, req)).status);
+            }
+        }
+
+        fn read(app: *api.Emulator, a: A) !api.Response {
+            return app.request(a, .{ .method = .GET, .path = path, .query = "" });
+        }
+
+        fn check(res: api.Response) !void {
+            try t.expectEqual(.ok, res.status);
+            const b = c.eq(res.body, b_body);
+            if (!b) try t.expectEqualStrings(a_body, res.body);
+            try t.expectEqualStrings(if (b) "image/b" else "image/a", res.mime);
+            var digest: [16]u8 = undefined;
+            std.crypto.hash.Md5.hash(res.body, &digest, .{});
+            try t.expectEqualStrings(&("\"".* ++ std.fmt.bytesToHex(digest, .lower) ++ "\"".*), res.etag.?);
+            for (res.headers.items) |h| {
+                if (c.eq(h.name, "x-amz-meta-revision")) {
+                    return t.expectEqualStrings(if (b) "two" else "one", h.value);
+                }
+            }
+            return error.MissingMetadata;
+        }
+    };
+    var held = std.heap.ArenaAllocator.init(t.allocator);
+    defer held.deinit();
+    const first = blk: {
+        var app = try api.Emulator.init(t.io, .{});
+        defer app.deinit();
+        _ = try app.request(held.allocator(), .{ .method = .PUT, .path = "photos", .query = "" });
+        try Object.write(&app, false, 1);
+        const initial = try Object.read(&app, held.allocator());
+        var left = try t.io.concurrent(Object.write, .{ &app, false, 32 });
+        defer left.cancel(t.io) catch {};
+        var right = try t.io.concurrent(Object.write, .{ &app, true, 32 });
+        defer right.cancel(t.io) catch {};
+        var scratch = std.heap.ArenaAllocator.init(t.allocator);
+        defer scratch.deinit();
+        for (0..64) |_| {
+            defer _ = scratch.reset(.free_all);
+            try Object.check(try Object.read(&app, scratch.allocator()));
+        }
+        try left.await(t.io);
+        try right.await(t.io);
+        break :blk initial;
+    };
+    // The original request and its response arena are still live. Even
+    // destroying the store must not invalidate any of these response slices.
+    try t.expectEqualStrings(Object.a_body, first.body);
+    try Object.check(first);
+}
+
+test "rotating object sizes releases every store allocation after delete" {
+    var app = try api.Emulator.init(t.io, .{});
+    defer app.deinit();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const blob = try t.allocator.alloc(u8, 256 * 1024);
+    defer t.allocator.free(blob);
+    @memset(blob, 0x5a);
+    _ = try app.request(a, .{ .method = .PUT, .path = "images", .query = "" });
+    const bytes = app.store.retained;
+    const count = app.store.map.count();
+    const allocated = app.owner.total_requested_bytes;
+    for (0..4) |_| {
+        for ([_]usize{ 1, 16, 64, 256 }) |kib| {
+            defer _ = arena.reset(.free_all);
+            const item = blob[0 .. kib * 1024];
+            const upload = try app.request(a, .{ .method = .PUT, .path = "images/item", .query = "", .body = item });
+            try t.expectEqual(.ok, upload.status);
+            try t.expect(app.owner.total_requested_bytes >= allocated + item.len);
+            const removed = try app.request(a, .{ .method = .DELETE, .path = "images/item", .query = "" });
+            try t.expectEqual(.no_content, removed.status);
+            try t.expectEqual(count, app.store.map.count());
+            try t.expectEqual(bytes, app.store.retained);
+            try t.expectEqual(allocated, app.owner.total_requested_bytes);
+        }
+    }
+}

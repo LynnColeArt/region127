@@ -30,6 +30,19 @@ pub const Emulator = struct {
     io: std.Io,
     store: c.Store,
     config: std.heap.ArenaAllocator,
+    owner: *StoreHeap,
+
+    // A write can replace a value allocated by a different worker. Use a
+    // single pool for retained data so free space is reusable across workers.
+    // The store's exclusive lock serializes allocation, commit and rollback.
+    // Requests and asynchronous jobs use their own separate allocators.
+    const StoreHeap = std.heap.DebugAllocator(.{
+        .thread_safe = false,
+        .stack_trace_frames = 0,
+        .safety = true,
+        .enable_memory_limit = @import("builtin").is_test,
+        .backing_allocator_zeroes = !@import("builtin").is_test,
+    });
 
     fn copyRegion(a: c.A, region: S) !S {
         if (region.len == 0 or region.len > 64) return error.InvalidRegion;
@@ -38,10 +51,15 @@ pub const Emulator = struct {
     }
 
     pub fn init(io: std.Io, options: Options) !Emulator {
+        // Keep the allocator at a stable address when returning the Emulator.
+        const owner = try c.heap.create(StoreHeap);
+        owner.* = .init;
+        if (@import("builtin").is_test) owner.backing_allocator = std.testing.allocator;
         var self = Emulator{
             .io = io,
-            .store = .{ .port = options.port },
+            .store = .{ .port = options.port, .map = .init(owner.allocator()) },
             .config = std.heap.ArenaAllocator.init(c.heap),
+            .owner = owner,
         };
         errdefer self.deinit();
         const a = self.config.allocator();
@@ -72,6 +90,9 @@ pub const Emulator = struct {
     pub fn deinit(self: *Emulator) void {
         self.store.runtime_jobs.cancel(self.io);
         self.store.deinit();
+        const check = self.owner.deinit();
+        std.debug.assert(check == .ok);
+        c.heap.destroy(self.owner);
         self.config.deinit();
         self.* = undefined;
     }
