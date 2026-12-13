@@ -41,7 +41,10 @@ pub const Keys = struct {
         var output = [_]V{ .null, .null };
         for (self.names, 0..) |key, i| {
             if (key.len == 0) continue;
-            output[i] = try val.key(a, c.get(item, key), self.types[i], if (i == 0) 2048 else 1024);
+            output[i] = val.key(a, c.get(item, key), self.types[i], if (i == 0) 2048 else 1024) catch |err| switch (err) {
+                error.OutOfMemory => return err,
+                else => return error.InvalidKey,
+            };
         }
         return output;
     }

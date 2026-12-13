@@ -22,9 +22,12 @@ fn keyMessage(db: *c.Store, a: A, op: S, req: V) !S {
         return generic;
     }
     const item = c.get(req, if (eq(op, "PutItem")) "Item" else "Key");
-    if (item != .object) return generic;
-    for (table.primary.names) |key| {
-        if (key.len > 0 and !item.object.contains(key)) return c.fmt(a, bad ++ "Missing the key {s} in the item", .{key});
+    for (table.primary.names, table.primary.types) |key, expected| {
+        if (key.len == 0) continue;
+        const attr = c.field(item, key) catch return c.fmt(a, bad ++ "Missing the key {s} in the item", .{key});
+        const kind = val.kind(attr) catch return generic;
+        if (expected != null and kind != expected.?) return generic;
+        if (kind == .S and c.text(attr, "S").len == 0) return c.fmt(a, bad ++ "The AttributeValue for a key attribute cannot contain an empty string value. Key: {s}", .{key});
     }
     if (table.primary.indexed) {
         const desc = table.description(db, a) catch return generic;

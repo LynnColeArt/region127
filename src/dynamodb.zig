@@ -26,7 +26,7 @@ const Reference = struct {
     value: V,
     fn read(db: *Store, a: A, req: V, put: bool) !Reference {
         const table = try Table.load(db, a, try Table.tableName(req));
-        const value = try c.field(req, if (put) "Item" else "Key");
+        const value = c.get(req, if (put) "Item" else "Key");
         return .{ .table = table, .id = try table.id(a, value, !put), .value = value };
     }
     fn get(self: Reference, db: *Store, a: A, projection: paths.Projection) !V {

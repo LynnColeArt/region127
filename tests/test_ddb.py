@@ -45,6 +45,18 @@ class DynamoDB(Case):
                          AttributeDefinitions=definitions(**attrs), StreamSpecification=dict(StreamEnabled=True),
                          BillingMode="PAY_PER_REQUEST", **opts)["TableDescription"]
 
+    def test_key_validation(self):
+        self.create()
+        self.call("PutItem", **put(1, status={"S": "original"}))
+        for op in ("GetItem", "PutItem", "DeleteItem", "UpdateItem"):
+            field = "Item" if op == "PutItem" else "Key"
+            for item in (None, {}, {"pk": {"S": ""}, "sk": {"N": "1"}},
+                         {"pk": {"N": "1"}, "sk": {"N": "1"}}, {"pk": PK, "sk": {"N": "bad"}}):
+                with self.subTest(op=op, item=item):
+                    data = {field: item} if item is not None else {}
+                    self.fault(op, "ValidationException", TableName=TABLE, **data)
+        self.assertEqual(self.call("GetItem", **spec(1))["Item"]["status"], {"S": "original"})
+
     def test_schema_and_validation(self):
         desc = self.create(indexes=True)
         self.assertEqual(desc["TableArn"], "arn:aws:dynamodb:us-east-1:000000000000:table/records")
