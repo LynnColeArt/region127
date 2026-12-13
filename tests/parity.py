@@ -64,7 +64,10 @@ def operation(method, path, body, headers):
         return "s3", "ListBuckets"
     obj = "/" in route.path[1:]
     kind = "Object" if obj else "Bucket"
-    for query in ("tagging", "acl", "location", "versioning", "policy", "encryption", "cors", "website", "lifecycle"):
+    for query in ("tagging", "acl", "location", "versioning", "policy", "encryption", "cors", "website",
+                  "lifecycle", "logging", "replication", "requestPayment", "accelerate", "notification",
+                  "analytics", "inventory", "metrics", "ownershipControls", "publicAccessBlock",
+                  "intelligent-tiering", "object-lock"):
         if query in q:
             return "s3", method.title() + kind + query.title()
     if obj:

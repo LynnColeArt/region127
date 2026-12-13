@@ -45,6 +45,17 @@ class S3(Case):
         self.request("PUT", "/samples?versioning", b"<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>")
         self.assertEqual(self.doc("GET", "/samples?versioning").findtext("Status"), "Enabled")
 
+    def test_acknowledged_bucket_writes_do_not_replace_or_remove_the_bucket(self):
+        self.request("PUT", "/samples/original", b"kept")
+        for sub in ("logging", "replication", "requestPayment", "accelerate", "notification",
+                    "analytics", "inventory", "metrics", "ownershipControls", "publicAccessBlock",
+                    "intelligent-tiering", "object-lock"):
+            with self.subTest(subresource=sub):
+                self.error("PUT", "/missing?" + sub, "NoSuchBucket", 404)
+                self.request("PUT", "/samples?" + sub, b"<Configuration/>")
+                self.request("DELETE", "/samples?" + sub, status=204)
+                self.assertEqual(self.request("GET", "/samples/original")[1], b"kept")
+
     def test_object_deletion_and_bucket_access(self):
         self.request("PUT", "/samples?acl", b"<AccessControlPolicy/>")
         self.request("PUT", "/samples/hello", b"bye")
