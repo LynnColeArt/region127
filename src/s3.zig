@@ -149,23 +149,26 @@ fn message(ctx: Context, err: anyerror) !S {
     };
 }
 
+pub fn failure(ctx: Context, err: anyerror) !c.Response {
+    const r = ctx.r;
+    const a = ctx.a;
+    const status: std.http.Status = switch (err) {
+        error.StoreFull, error.OutOfMemory => return err,
+        error.NoSuchBucket, error.NoSuchKey, error.NoSuchUpload, error.NoSuchTagSet, error.NoSuchCORSConfiguration, error.NoSuchLifecycleConfiguration, error.NoSuchWebsiteConfiguration, error.NoSuchBucketPolicy, error.ServerSideEncryptionConfigurationNotFoundError => .not_found,
+        error.BucketNotEmpty, error.BucketAlreadyExists => .conflict,
+        error.InvalidRange, error.InvalidPartNumber => .range_not_satisfiable,
+        error.MethodNotAllowed => .method_not_allowed,
+        error.PreconditionFailed => .precondition_failed,
+        error.EntityTooLarge => .payload_too_large,
+        else => .bad_request,
+    };
+    if (r.method == .HEAD) return .{ .status = status, .mime = "" };
+    const code = if (err == error.InvalidHeader) "InvalidArgument" else @errorName(err);
+    return .{ .status = status, .body = try c.fmt(a, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>{s}</Code><Message>{s}</Message><Resource>/{s}</Resource><RequestId>request-id</RequestId></Error>", .{ code, try message(ctx, err), try c.xml(a, r.path) }) };
+}
 pub fn handle(db: *c.Store, a: c.A, io: c.Io, r: c.Request) !c.Response {
     const ctx = try Context.init(db, a, io, r);
-    var result = dispatch(ctx) catch |err| {
-        const status: std.http.Status = switch (err) {
-            error.StoreFull, error.OutOfMemory => return err,
-            error.NoSuchBucket, error.NoSuchKey, error.NoSuchUpload, error.NoSuchTagSet, error.NoSuchCORSConfiguration, error.NoSuchLifecycleConfiguration, error.NoSuchWebsiteConfiguration, error.NoSuchBucketPolicy, error.ServerSideEncryptionConfigurationNotFoundError => .not_found,
-            error.BucketNotEmpty, error.BucketAlreadyExists => .conflict,
-            error.InvalidRange, error.InvalidPartNumber => .range_not_satisfiable,
-            error.MethodNotAllowed => .method_not_allowed,
-            error.PreconditionFailed => .precondition_failed,
-            error.EntityTooLarge => .payload_too_large,
-            else => .bad_request,
-        };
-        if (r.method == .HEAD) return .{ .status = status, .mime = "" };
-        const code = if (err == error.InvalidHeader) "InvalidArgument" else @errorName(err);
-        return .{ .status = status, .body = try c.fmt(a, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>{s}</Code><Message>{s}</Message><Resource>/{s}</Resource><RequestId>request-id</RequestId></Error>", .{ code, try message(ctx, err), try c.xml(a, r.path) }) };
-    };
+    var result = dispatch(ctx) catch |err| return failure(ctx, err);
     if (result.body.len == 0 and eq(result.mime, "application/xml") and result.status != .partial_content and r.method != .GET and !(r.method == .HEAD and ctx.key.len > 0)) result.mime = "";
     return result;
 }

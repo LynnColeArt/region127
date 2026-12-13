@@ -33,6 +33,19 @@ fn conditions(r: c.Request, entry: c.Entry) !bool {
     return modified > since;
 }
 
+fn requestedSpan(ctx: Context, meta: Metadata, bytes: S, res: *c.Response) !?Context.Span {
+    const a = ctx.a;
+    return if (meta.parts.len > 0 and ctx.has("partNumber")) blk: {
+        const n = ctx.count("partNumber", 0) catch return error.InvalidPartNumber;
+        if (n == 0 or n > meta.parts.len) return error.InvalidPartNumber;
+        var pos: usize = 0;
+        for (meta.parts[0 .. n - 1]) |size| pos = try std.math.add(usize, pos, size);
+        const end = try std.math.add(usize, pos, meta.parts[n - 1]);
+        if (end > bytes.len) return error.InvalidPartNumber;
+        try res.add(a, "x-amz-mp-parts-count", try c.fmt(a, "{d}", .{meta.parts.len}));
+        break :blk .{ .start = pos, .end = end };
+    } else try Context.range(ctx.r.header("range"), bytes.len);
+}
 fn get(ctx: Context) !c.Response {
     const a = ctx.a;
     const e = ctx.db.map.get(ctx.id) orelse return error.NoSuchKey;
@@ -47,16 +60,13 @@ fn get(ctx: Context) !c.Response {
     try meta.apply(ctx, &res);
     try res.add(a, "accept-ranges", "bytes");
     const bytes = e.data;
-    const span: ?Context.Span = if (meta.parts.len > 0 and ctx.has("partNumber")) blk: {
-        const n = ctx.count("partNumber", 0) catch return error.InvalidPartNumber;
-        if (n == 0 or n > meta.parts.len) return error.InvalidPartNumber;
-        var pos: usize = 0;
-        for (meta.parts[0 .. n - 1]) |size| pos = try std.math.add(usize, pos, size);
-        const end = try std.math.add(usize, pos, meta.parts[n - 1]);
-        if (end > bytes.len) return error.InvalidPartNumber;
-        try res.add(a, "x-amz-mp-parts-count", try c.fmt(a, "{d}", .{meta.parts.len}));
-        break :blk .{ .start = pos, .end = end };
-    } else try Context.range(ctx.r.header("range"), bytes.len);
+    const span = requestedSpan(ctx, meta, bytes, &res) catch |err| {
+        if (err != error.InvalidRange and err != error.InvalidPartNumber) return err;
+        var failed = try @import("s3.zig").failure(ctx, err);
+        failed.headers = res.headers;
+        failed.etag = res.etag;
+        return failed;
+    };
     if (span) |s| {
         res.status = .partial_content;
         res.body = try a.dupe(u8, bytes[s.start..s.end]);

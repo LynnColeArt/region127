@@ -64,7 +64,7 @@ fn dispatch(db: *Store, a: A, io: Io, r: Request, svc: Service) !Response {
     const v = if (body.len == 0) c.object() else try parse(a, body);
     if (v != .object) return error.Invalid;
     switch (svc) {
-        .ddb => return @import("dynamodb.zig").handle(db, a, op, v, io),
+        .ddb => return @import("dynamodb.zig").handle(db, a, op, v, io, !starts(r.path, "ddb/")),
         .eventbridge => return @import("events.zig").handle(db, a, op, v, io, r),
         .kinesis => return @import("kinesis.zig").handle(db, a, op, v, !starts(r.path, "kinesis/")),
         .sfn => return @import("states.zig").handle(db, a, op, v, io),
@@ -107,7 +107,15 @@ pub fn route(r: Request, db: *Store, a: A, io: Io) !Response {
             .ddb => try @import("dynamodb.zig").invalid(a, "Invalid request body"),
         },
     };
-    if (svc == .ddb) try response.add(a, "x-amzn-RequestId", try c.uuid(a, io));
+    if (svc == .ddb) {
+        const op = c.suffix(c.suffix(r.header("x-amz-target"), '.'), '#');
+        if (!starts(r.path, "ddb/") or eq(op, "TransactWriteItems")) {
+            try response.add(a, "x-amzn-RequestId", try c.uuid(a, io));
+        } else if (eq(op, "TransactGetItems") and response.status == .bad_request) {
+            const doc = try c.parse(a, response.body);
+            try response.add(a, "x-amzn-ErrorType", c.suffix(c.text(doc, "__type"), '#'));
+        }
+    }
     if (svc == .kinesis or svc == .s3vectors) {
         response.mime = if (svc == .kinesis) c.json11 else "application/json";
         try response.add(a, "x-amzn-RequestId", try c.uuid(a, io));

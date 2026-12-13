@@ -146,7 +146,7 @@ fn batch(db: *Store, a: A, req: V, read: bool) !Response {
     return if (read) c.json(a, .{ .Responses = responses, .UnprocessedKeys = pending }) else c.json(a, .{ .UnprocessedItems = pending });
 }
 
-fn transactGet(db: *Store, a: A, req: V) !Response {
+fn transactGet(db: *Store, a: A, req: V, sdk: bool) !Response {
     const items = try c.array(req, "TransactItems");
     if (items.len == 0 or items.len > 100) return error.InvalidTransaction;
     var seen = std.StringHashMap(void).init(a);
@@ -158,9 +158,11 @@ fn transactGet(db: *Store, a: A, req: V) !Response {
         if ((try seen.getOrPut(ref.id)).found_existing) return error.DuplicateItem;
         const item = try ref.get(db, a, try paths.Projection.read(a, spec));
         var result = c.object();
-        if (item != .null) try result.object.put(a, "Item", item);
+        // The mounted Go handler wraps a GetItem response in a second Item.
+        if (item != .null) try result.object.put(a, "Item", if (sdk) item else try c.from(a, .{ .Item = item }));
         try responses.array.append(result);
     }
+    if (sdk) return c.json(a, .{ .Responses = responses });
     return c.json(a, .{ .Responses = responses, .UnprocessedKeys = val.list(a) });
 }
 
@@ -280,7 +282,7 @@ fn execute(db: *Store, a: A, payload: V) !Response {
     return c.json(a, .{ .Items = items });
 }
 
-fn dispatch(db: *Store, a: A, op: S, req: V, io: c.Io) !Response {
+fn dispatch(db: *Store, a: A, op: S, req: V, io: c.Io, sdk: bool) !Response {
     const capacity = c.text(req, "ReturnConsumedCapacity");
     if (capacity.len != 0 and !eq(capacity, "INDEXES") and !eq(capacity, "TOTAL") and !eq(capacity, "NONE")) return error.InvalidCapacity;
     if (eq(op, "ExecuteStatement")) return execute(db, a, req);
@@ -294,13 +296,13 @@ fn dispatch(db: *Store, a: A, op: S, req: V, io: c.Io) !Response {
     if (eq(op, "PutItem")) return writeItem(db, a, .Put, req);
     if (eq(op, "UpdateItem")) return writeItem(db, a, .Update, req);
     if (eq(op, "DeleteItem")) return writeItem(db, a, .Delete, req);
-    if (eq(op, "TransactGetItems")) return transactGet(db, a, req);
+    if (eq(op, "TransactGetItems")) return transactGet(db, a, req, sdk);
     if (eq(op, "TransactWriteItems")) return transactWrite(db, a, req);
     if (eq(op, "Query") or eq(op, "Scan")) return query.run(db, a, try Table.load(db, a, try Table.tableName(req)), req, eq(op, "Scan"));
     return c.unknown(a);
 }
-pub fn handle(db: *Store, a: A, op: S, req: V, io: c.Io) !Response {
-    return dispatch(db, a, op, req, io) catch |err| switch (err) {
+pub fn handle(db: *Store, a: A, op: S, req: V, io: c.Io, sdk: bool) !Response {
+    return dispatch(db, a, op, req, io, sdk) catch |err| switch (err) {
         error.OutOfMemory, error.StoreFull => return err,
         error.InvalidArn => c.fault(a, prefix ++ "InvalidArn", "Invalid resource ARN"),
         error.MissingTable => c.fault(a, prefix ++ "ResourceNotFoundException", "Requested resource not found"),

@@ -68,8 +68,8 @@ class DynamoDBCorrections(Case):
         self.fault("TransactWriteItems", "ValidationException", TransactItems=[first, first])
         self.assertEqual(self.call("GetItem", **spec(1)), {})
         self.call("TransactWriteItems", TransactItems=[first])
-        result = self.call("TransactGetItems", TransactItems=[
-            dict(Get=spec(1, ProjectionExpression="title")), dict(Get=spec(2)), dict(Get=spec(3))])
+        result = self.server.api("ddb", "TransactGetItems", {"TransactItems": [
+            dict(Get=spec(1, ProjectionExpression="title")), dict(Get=spec(2)), dict(Get=spec(3))]}, path="/ddb")
         self.assertEqual(result["Responses"], [{"Item": {"title": {"S": "one"}}}, {}, {}])
         # A late invalid update must not allow an earlier successful write to persist.
         self.fault("TransactWriteItems", "TransactionCanceledException", TransactItems=[

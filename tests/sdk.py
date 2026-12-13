@@ -68,6 +68,8 @@ class SDK(Case):
                                 ExpressionAttributeValues={":v": {"N": "4.1"}}, ReturnValues="ALL_NEW")
         self.assertEqual(change["Attributes"]["amount"], {"N": "4.1"})
         self.assertEqual(db.get_item(**table, Key=key)["Item"], change["Attributes"])
+        reads = db.transact_get_items(TransactItems=[{"Get": dict(**table, Key=key)}])
+        self.assertEqual(reads["Responses"], [{"Item": change["Attributes"]}])
         self.assertEqual(db.query(**table, KeyConditionExpression="pk = :x",
                                   ExpressionAttributeValues={":x": key["pk"]})["Count"], 1)
         with self.assertRaises(db.exceptions.ConditionalCheckFailedException):

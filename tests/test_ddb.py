@@ -129,10 +129,10 @@ class DynamoDB(Case):
         tx = [dict(Put=put(1, title={"S": "one"})), dict(Put=put(2, title={"S": "two"}))]
         self.call("TransactWriteItems", TransactItems=tx)
         read = [dict(Get=spec(n, ProjectionExpression="title")) for n in (2, 3, 1)]
-        # Go adds an extra Item wrapper to successful transaction results.
-        # Check existence and order here and the exact SDK shape in regressions.py.
+        # /ddb/ preserves Go's additional Item wrapper. /ddb accepts SDK clients.
         responses = self.call("TransactGetItems", TransactItems=read)["Responses"]
-        self.assertEqual(["Item" in row for row in responses], [True, False, True])
+        self.assertEqual(responses, [{"Item": {"Item": {"title": {"S": "two"}}}}, {},
+                                     {"Item": {"Item": {"title": {"S": "one"}}}}])
         cancel = [dict(Delete=spec(1)), dict(ConditionCheck=spec(2, ConditionExpression="attribute_not_exists(pk)",
                                                               ReturnValuesOnConditionCheckFailure="ALL_OLD"))]
         result = self.fault("TransactWriteItems", "TransactionCanceledException", TransactItems=cancel)
