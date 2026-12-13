@@ -19,56 +19,64 @@ pub fn numericCompare(x: f64, op: S, y: f64) ?bool {
     if (eq(op, ">=")) return x >= y;
     return null;
 }
-fn validOperator(op: Op, spec: V, siblings: usize, depth: usize) bool {
+fn operatorIssue(a: c.A, op: Op, spec: V, siblings: usize, depth: usize) anyerror!?S {
     switch (op) {
-        .exists => return spec == .bool and siblings == 1,
-        .prefix, .suffix, .wildcard, .equalIgnoreCase => return spec == .string,
+        .exists => {
+            if (siblings != 1) return "the exists operator must be the only operator on its field";
+            if (spec != .bool) return "the exists operator requires a boolean value";
+        },
+        .prefix, .suffix, .wildcard, .equalIgnoreCase => {
+            if (spec != .string) return try c.fmt(a, "the {s} operator requires a string value", .{@tagName(op)});
+        },
         .numeric => {
-            if (spec != .array) return false;
+            if (spec != .array or (spec.array.items.len != 2 and spec.array.items.len != 4)) return "the numeric operator requires one or two operator/value pairs";
             const items = spec.array.items;
-            if (items.len != 2 and items.len != 4) return false;
             var i: usize = 0;
             while (i < items.len) : (i += 2) {
-                if (items[i] != .string or numericCompare(0, items[i].string, 0) == null) return false;
-                _ = c.asFloat(items[i + 1]) catch return false;
+                if (items[i] != .string or numericCompare(0, items[i].string, 0) == null) return "the numeric operator requires a comparison operator (=, <, <=, >, >=)";
+                _ = c.asFloat(items[i + 1]) catch return "the numeric operator requires a numeric operand";
             }
         },
         .@"anything-but" => {
-            const single = [_]V{spec};
-            const items: []const V = if (spec == .array) spec.array.items else &single;
-            if (items.len == 0) return false;
-            for (items) |item| if (item == .object and (item.object.count() != 1 or c.get(item, "prefix") != .string)) return false;
+            const items: []const V = if (spec == .array) spec.array.items else &.{spec};
+            if (items.len == 0) return "the anything-but operator requires a non-empty value";
+            for (items) |item| if (item == .object and (item.object.count() != 1 or c.get(item, "prefix") != .string)) return "the anything-but operator only supports prefix objects";
         },
         .@"$or" => {
-            if (spec != .array or spec.array.items.len == 0) return false;
-            for (spec.array.items) |item| if (item != .object or !validNode(item, depth + 1)) return false;
+            if (spec != .array or spec.array.items.len == 0) return "the $or operator requires a non-empty array of pattern objects";
+            for (spec.array.items) |item| {
+                if (item != .object) return "every $or operand must be a pattern object";
+                if (try nodeIssue(a, item, depth + 1)) |reason| return reason;
+            }
         },
     }
-    return true;
+    return null;
 }
-fn validNode(node: V, depth: usize) bool {
+fn nodeIssue(a: c.A, node: V, depth: usize) anyerror!?S {
     if (node == .array) {
-        if (node.array.items.len == 0) return false;
-        for (node.array.items) |item| if (!validNode(item, depth + 1)) return false;
+        if (node.array.items.len == 0) return "arrays in an event pattern may not be empty";
+        for (node.array.items) |item| if (try nodeIssue(a, item, depth + 1)) |reason| return reason;
     }
     if (node == .object) {
-        if (depth > 10 or (depth != 1 and node.object.count() == 0)) return false;
+        if (depth > 10) return "pattern nesting is too deep";
+        if (depth != 1 and node.object.count() == 0) return "match objects must contain at least one field";
         var it = node.object.iterator();
         while (it.next()) |entry| {
             const name = entry.key_ptr.*;
             const spec = entry.value_ptr.*;
             if (std.meta.stringToEnum(Op, name)) |op| {
-                if (!validOperator(op, spec, node.object.count(), depth)) return false;
+                if (try operatorIssue(a, op, spec, node.object.count(), depth)) |reason| return reason;
             } else {
-                if (depth == 1 and !topField(name)) return false;
-                if (!validNode(spec, depth + 1)) return false;
+                if (depth == 1 and !topField(name)) return try c.fmt(a, "field '{s}' is not a valid top level field", .{name});
+                if (try nodeIssue(a, spec, depth + 1)) |reason| return reason;
             }
         }
     }
-    return true;
+    return null;
 }
-pub fn valid(root: V) bool {
-    return root == .object and validNode(root, 1);
+pub fn issue(a: c.A, root: V) !?S {
+    if (root != .object) return "pattern is not a valid JSON object";
+    return nodeIssue(a, root, 1);
 }
 
 fn validDetail(v: V) bool {
@@ -86,20 +94,26 @@ fn validDetail(v: V) bool {
     return true;
 }
 /// PutRule applies a narrower shape check than TestEventPattern in Flocigo.
-pub fn validRule(root: V) bool {
-    if (root != .object) return false;
+pub fn ruleIssue(a: c.A, root: V) !?S {
+    if (root != .object) return "Pattern must be a JSON object.";
     var it = root.object.iterator();
     while (it.next()) |entry| {
         const name = entry.key_ptr.*;
         const val = entry.value_ptr.*;
         if (eq(name, "detail")) {
-            if (val != .object or !validDetail(val)) return false;
+            if (val != .object) return "Value for key [detail] must be an object.";
+            if (!validDetail(val)) return "Invalid detail pattern.";
         } else {
-            if (!topField(name) or eq(name, "version") or val != .array or val.array.items.len == 0) return false;
-            for (val.array.items) |item| if (item != .string or item.string.len == 0) return false;
+            if (!topField(name) or eq(name, "version")) return try c.fmt(a, "Unrecognized key [{s}]", .{name});
+            if (val != .array) return try c.fmt(a, "Value for key [{s}] must be an array of strings.", .{name});
+            if (val.array.items.len == 0) return "Value array can not be empty.";
+            for (val.array.items) |item| {
+                if (item != .string) return try c.fmt(a, "Value for key [{s}] must be an array of strings.", .{name});
+                if (item.string.len == 0) return "Empty strings are not allowed.";
+            }
         }
     }
-    return true;
+    return null;
 }
 fn scalar(p: V, v: V) bool {
     return switch (p) {

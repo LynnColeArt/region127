@@ -85,7 +85,13 @@ fn check(a: A, attr: V, left: *usize, depth: usize) anyerror!void {
         },
         .M => try checkMap(a, v, left, depth + 1),
         .SS, .NS, .BS => {
-            if (v != .array or v.array.items.len == 0) return error.InvalidAttribute;
+            if (v != .array) return error.InvalidAttribute;
+            if (v.array.items.len == 0) return switch (k) {
+                .SS => error.EmptyStringSet,
+                .BS => error.EmptyBinarySet,
+                .NS => error.EmptyNumberSet,
+                else => unreachable,
+            };
             var seen = std.StringHashMap(void).init(a);
             for (v.array.items) |el| {
                 if (el != .string) return error.InvalidAttribute;

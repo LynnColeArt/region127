@@ -148,7 +148,8 @@ fn batch(db: *Store, a: A, req: V, read: bool) !Response {
 
 fn transactGet(db: *Store, a: A, req: V, sdk: bool) !Response {
     const items = try c.array(req, "TransactItems");
-    if (items.len == 0 or items.len > 100) return error.InvalidTransaction;
+    if (items.len == 0) return error.EmptyTransaction;
+    if (items.len > 100) return error.InvalidTransaction;
     var seen = std.StringHashMap(void).init(a);
     var responses = val.list(a);
     for (items) |wrapper| {
@@ -171,7 +172,8 @@ fn transactGet(db: *Store, a: A, req: V, sdk: bool) !Response {
 // see the corresponding pre-transaction item even after unrelated writes.
 fn transactWrite(db: *Store, a: A, req: V) !Response {
     const items = try c.array(req, "TransactItems");
-    if (items.len == 0 or items.len > 25) return error.InvalidTransaction;
+    if (items.len == 0) return error.EmptyTransaction;
+    if (items.len > 25) return error.InvalidTransaction;
     const Action = struct { op: Write, ref: Reference, request: V };
     const actions = try a.alloc(Action, items.len);
     var seen = std.StringHashMap(void).init(a);
@@ -284,7 +286,7 @@ fn execute(db: *Store, a: A, payload: V) !Response {
 
 fn dispatch(db: *Store, a: A, op: S, req: V, io: c.Io, sdk: bool) !Response {
     const capacity = c.text(req, "ReturnConsumedCapacity");
-    if (capacity.len != 0 and !eq(capacity, "INDEXES") and !eq(capacity, "TOTAL") and !eq(capacity, "NONE")) return error.InvalidCapacity;
+    if (capacity.len != 0 and !eq(capacity, "INDEXES") and !eq(capacity, "TOTAL") and !eq(capacity, "NONE")) return error.InvalidReturnCapacity;
     if (eq(op, "ExecuteStatement")) return execute(db, a, req);
     if (eq(op, "CreateTable")) return Table.create(db, a, req, io);
     if (eq(op, "UpdateTable")) return @import("ddb_admin.zig").update(db, a, req, io);
@@ -305,12 +307,11 @@ pub fn handle(db: *Store, a: A, op: S, req: V, io: c.Io, sdk: bool) !Response {
     return dispatch(db, a, op, req, io, sdk) catch |err| switch (err) {
         error.OutOfMemory, error.StoreFull => return err,
         error.InvalidArn => c.fault(a, prefix ++ "InvalidArn", "Invalid resource ARN"),
-        error.MissingTable => c.fault(a, prefix ++ "ResourceNotFoundException", "Requested resource not found"),
-        error.TableInUse => c.fault(a, prefix ++ "ResourceInUseException", "Table already exists"),
-        error.DuplicateItem => invalid(a, "Transaction request cannot include multiple operations on one item"),
-        error.InvalidKey => invalid(a, "The provided key element does not match the schema"),
-        error.InvalidExpression => invalid(a, "Invalid expression"),
-        error.InvalidSchema => invalid(a, "Invalid key schema or attribute definition"),
-        else => invalid(a, try c.fmt(a, "One or more parameter values were invalid: {s}", .{@errorName(err)})),
+        error.MissingTable => c.fault(a, prefix ++ "ResourceNotFoundException", if (c.str(req, "TableName")) |name|
+            try c.fmt(a, "Requested resource not found: Table: {s} not found", .{name})
+        else |_|
+            "Requested resource not found"),
+        error.TableInUse => c.fault(a, prefix ++ "ResourceInUseException", try c.fmt(a, "Table already exists: {s}", .{c.text(req, "TableName")})),
+        else => invalid(a, try @import("ddb_errors.zig").reason(db, a, op, req, err)),
     };
 }

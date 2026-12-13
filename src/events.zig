@@ -114,7 +114,7 @@ fn putRule(db: *Store, a: A, v: V, bus: S, k: S) !Response {
     if (schedule.len > 0 and !validSchedule(schedule)) return fault(a, "InvalidParameterException", "Parameter ScheduleExpression is not valid.");
     if (filter.len > 0) {
         const doc = c.parse(a, filter) catch return fault(a, "InvalidEventPatternException", "Event pattern is not valid JSON.");
-        if (!pattern.validRule(doc)) return fault(a, "InvalidEventPatternException", "Event pattern is not valid.");
+        if (try pattern.ruleIssue(a, doc)) |reason| return fault(a, "InvalidEventPatternException", try fmt(a, "Event pattern is not valid. Reason: {s}", .{reason}));
     }
     if (text(v, "Description").len > 512) return fault(a, "InvalidParameterException", "Parameter Description is not valid.");
     const old = if (db.get(k)) |raw| try c.parse(a, raw) else V.null;
@@ -134,8 +134,8 @@ fn testPattern(a: A, v: V) !Response {
     const filter = text(v, "EventPattern");
     const event = text(v, "Event");
     if (filter.len == 0 or event.len == 0) return targets.fault(a, "ValidationException", "EventPattern and Event are required.");
-    const doc = c.parse(a, filter) catch return targets.fault(a, "InvalidEventPatternException", "Event pattern is not valid.");
-    if (!pattern.valid(doc)) return targets.fault(a, "InvalidEventPatternException", "Event pattern is not valid.");
+    const doc = c.parse(a, filter) catch V.null;
+    if (try pattern.issue(a, doc)) |reason| return targets.fault(a, "InvalidEventPatternException", try fmt(a, "Event pattern is not valid. Reason: {s}", .{reason}));
     const obj = c.parse(a, event) catch return targets.fault(a, "ValidationException", "Event must be a valid JSON object.");
     if (obj != .object) return targets.fault(a, "ValidationException", "Event must be a valid JSON object.");
     return json(a, .{ .Event = pattern.matches(doc, obj) });
@@ -156,7 +156,7 @@ fn ingest(db: *Store, a: A, io: Io, entry: V, timestamp: S) !Result {
         const rule = try c.parse(a, db.get(key).?);
         if (!eq(text(rule, "State"), "ENABLED")) continue;
         const doc = c.parse(a, text(rule, "EventPattern")) catch continue;
-        if (pattern.valid(doc) and pattern.matches(doc, event)) {
+        if ((try pattern.issue(a, doc)) == null and pattern.matches(doc, event)) {
             try targets.deliver(db, a, io, try targetKey(a, key), event, body);
         }
     }
@@ -169,7 +169,7 @@ fn putEvents(db: *Store, a: A, io: Io, v: V) !Response {
     var stamps: [10]S = undefined;
     for (entries, 0..) |entry, i| {
         if (text(entry, "Source").len == 0 or text(entry, "DetailType").len == 0 or text(entry, "Detail").len == 0) return targets.fault(a, "ValidationException", try fmt(a, "Entry {d} is missing one of the required members Source, DetailType or Detail.", .{i + 1}));
-        stamps[i] = @import("dates.zig").eventTime(a, io, get(entry, "Time")) catch return targets.fault(a, "ValidationException", "Invalid event timestamp.");
+        stamps[i] = @import("dates.zig").eventTime(a, io, get(entry, "Time")) catch return targets.fault(a, "ValidationException", try fmt(a, "Malformed request body: invalid timestamp {s}", .{try c.encode(a, get(entry, "Time"))}));
     }
     const results = try a.alloc(Result, entries.len);
     var failures: usize = 0;
@@ -223,7 +223,10 @@ fn invoke(db: *Store, a: A, op: Op, v: V, io: Io) !Response {
             const id = text(v, "Rule");
             if (id.len == 0) return targets.fault(a, "ValidationException", "Rule is required.");
             const rule = try std.mem.concat(a, u8, &.{ prefix, id });
-            if (db.get(rule) == null) return targets.fault(a, "ResourceNotFoundException", try fmt(a, "Rule {s} not found.", .{id}));
+            if (db.get(rule) == null) {
+                const resource = if (eq(bus, "default")) id else try c.join(a, &.{ bus, id });
+                return targets.fault(a, "ResourceNotFoundException", try fmt(a, "Rule arn:aws:events:us-east-1:123456789012:rule/{s} not found.", .{resource}));
+            }
             return targets.manage(db, a, try targetKey(a, rule), @tagName(op), v);
         },
         else => {},

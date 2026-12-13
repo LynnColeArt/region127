@@ -46,14 +46,14 @@ fn stringMap(value: V) !void {
     }
 }
 fn create(db: *Store, a: A, io: Io, r: Request) !Response {
-    const req = c.parse(a, r.body) catch return failure(a, .bad_request, "ValidationException", "Invalid JSON request body");
+    const req = c.parse(a, r.body) catch |err| return failure(a, .bad_request, "ValidationException", if (err == error.UnexpectedEndOfInput) "invalid JSON request body: unexpected EOF" else "Invalid JSON request body");
     const name = c.str(req, "FunctionName") catch return invalid(a, "FunctionName is required");
-    if (name.len > 64) return invalid(a, "FunctionName must be at most 64 characters");
-    for (name) |b| if (!std.ascii.isAlphanumeric(b) and b != '-' and b != '_') return invalid(a, "Invalid FunctionName");
+    if (name.len > 64) return invalid(a, "FunctionName must match [a-zA-Z0-9-_]+ and be at most 64 characters");
+    for (name) |b| if (!std.ascii.isAlphanumeric(b) and b != '-' and b != '_') return invalid(a, "FunctionName must match [a-zA-Z0-9-_]+ and be at most 64 characters");
     const runtime = c.str(req, "Runtime") catch return invalid(a, "Runtime is required");
     const code = c.get(req, "Code");
     if (code != .object) return invalid(a, "Code is required");
-    for ([_]S{ "S3Bucket", "S3Key", "S3ObjectVersion" }) |k| if (c.text(code, k).len > 0) return invalid(a, "Provide Code.ZipFile instead of S3-hosted code");
+    for ([_]S{ "S3Bucket", "S3Key", "S3ObjectVersion" }) |k| if (c.text(code, k).len > 0) return invalid(a, "S3-hosted code is not supported by floci-go; provide Code.ZipFile (base64) instead");
     const b64 = c.str(code, "ZipFile") catch return invalid(a, "Code.ZipFile is required");
     const raw = c.unbase64(a, b64) catch return invalid(a, "Invalid base64 package");
     {
@@ -61,7 +61,7 @@ fn create(db: *Store, a: A, io: Io, r: Request) !Response {
         defer pause.relock();
         _ = archive.unpack(a, io, raw, null) catch |err| switch (err) {
             error.OutOfMemory => return err,
-            else => return invalid(a, "Code.ZipFile is not a valid supported ZIP archive"),
+            else => return invalid(a, "Code.ZipFile is not a valid ZIP archive: zip: not a valid zip file"),
         };
     }
     const timeout = number(req, "Timeout", 3, 1, 900) catch return invalid(a, "Timeout must be between 1 and 900 seconds");
@@ -74,8 +74,8 @@ fn create(db: *Store, a: A, io: Io, r: Request) !Response {
     const tags = c.get(req, "Tags");
     if (tags != .null) try stringMap(tags);
     const k = try c.join(a, &.{ "fn", try std.ascii.allocLowerString(a, name) });
-    if (db.get(k) != null) return failure(a, .conflict, "ConflictException", "Function already exists");
     const arn = try c.fmt(a, "arn:aws:lambda:us-east-1:" ++ account ++ ":function:{s}", .{name});
+    if (db.get(k) != null) return failure(a, .conflict, "ConflictException", try c.fmt(a, "Function already exist: {s}", .{arn}));
     var digest: [32]u8 = undefined;
     std.crypto.hash.sha2.Sha256.hash(raw, &digest, .{});
     const now = Io.Timestamp.now(io, .real).toMilliseconds();
@@ -109,9 +109,9 @@ fn create(db: *Store, a: A, io: Io, r: Request) !Response {
 }
 fn list(db: *Store, a: A, q: S) !Response {
     const max = try c.param(a, q, "MaxItems");
-    const count = if (max.len == 0) 0 else std.fmt.parseInt(usize, max, 10) catch return invalid(a, "MaxItems must be an integer");
-    if (count > 10000) return invalid(a, "MaxItems must be between 1 and 10000");
-    const limit = if (count == 0) 50 else count;
+    const count = if (max.len == 0) 0 else std.fmt.parseInt(i64, max, 10) catch return invalid(a, "MaxItems must be an integer");
+    if (count < 0 or count > 10000) return invalid(a, "MaxItems must be between 1 and 10000");
+    const limit: usize = if (count == 0) 50 else @intCast(count);
     const marker = try c.param(a, q, "Marker");
     const keys = try db.keys(a, "fn/");
     var start: usize = 0;
@@ -121,7 +121,7 @@ fn list(db: *Store, a: A, q: S) !Response {
                 start = i + 1;
                 break;
             }
-        } else return invalid(a, "Invalid Marker");
+        } else return invalid(a, try c.fmt(a, "Invalid Marker: {s}", .{marker}));
     }
     const end = @min(keys.len, start + limit);
     const rows = try a.alloc(V, end - start);
@@ -137,7 +137,7 @@ fn invoke(db: *Store, a: A, io: Io, r: Request, k: S, name: S) !Response {
     const mode = r.header("x-amz-invocation-type");
     const event = eq(mode, "Event");
     const dry = eq(mode, "DryRun");
-    if (mode.len > 0 and !event and !dry and !eq(mode, "RequestResponse")) return invalid(a, "Unknown invocation type");
+    if (mode.len > 0 and !event and !dry and !eq(mode, "RequestResponse")) return invalid(a, try c.fmt(a, "Unknown invocation type {s}", .{try c.encode(a, mode)}));
     const raw = db.get(k) orelse return missing(a, name);
     const config = try c.parse(a, raw);
     var res = Response{ .mime = "" };
@@ -204,7 +204,7 @@ pub fn handle(db: *Store, a: A, io: Io, r: Request) !Response {
     const sub = parts.rest();
     const k = try c.join(a, &.{ "fn", try std.ascii.allocLowerString(a, name) });
     if (eq(sub, "invocations")) {
-        if (r.method != .POST) return method(a);
+        if (r.method != .POST) return failure(a, .method_not_allowed, "MethodNotAllowedException", "invocations accepts POST only");
         return invoke(db, a, io, r, k, name);
     }
     const code_key = try c.join(a, &.{ "code", k });
@@ -215,7 +215,7 @@ pub fn handle(db: *Store, a: A, io: Io, r: Request) !Response {
         try response.add(a, "content-disposition", try c.fmt(a, "attachment; filename=\"{s}.zip\"", .{name}));
         return response;
     }
-    if (sub.len > 0) return missing(a, path);
+    if (sub.len > 0) return failure(a, .not_found, "ResourceNotFoundException", try c.fmt(a, "unknown API route /{s}", .{path}));
     if (r.method != .DELETE and r.method != .GET) return method(a);
     const raw = db.get(k) orelse return missing(a, name);
     const labels = try c.join(a, &.{ "labels", k });

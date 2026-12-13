@@ -85,7 +85,7 @@ pub fn run(db: *c.Store, a: A, table: Table, req: V, scan: bool) !c.Response {
     } else if (condition.program.items.len > 0) return error.InvalidExpression;
     const projection = try index.fields(a, req, table.primary);
     const count_only = eq(c.text(req, "Select"), "COUNT");
-    const limit = try c.optionalNumber(req, "Limit", std.math.maxInt(usize), std.math.maxInt(i32));
+    const limit = c.optionalNumber(req, "Limit", std.math.maxInt(usize), std.math.maxInt(i32)) catch return error.InvalidLimit;
     const direction = req.object.get("ScanIndexForward") orelse V{ .bool = true };
     if (direction != .bool) return error.InvalidDirection;
     const reverse = !direction.bool;

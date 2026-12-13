@@ -20,7 +20,7 @@ def package(script=None, filename=None, executable=True, compress=True):
         info.external_attr = (0o100755 if executable else 0o100644) << 16
         z.writestr(info, "#!/bin/sh\n" + script + "\n" if script is not None else b"hello",
                    compress_type=zipfile.ZIP_DEFLATED if compress else zipfile.ZIP_STORED)
-        z.writestr("data/info", b"fixture")
+        z.writestr(zipfile.ZipInfo("data/info"), b"fixture")
     return raw.getvalue()
 
 
