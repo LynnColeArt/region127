@@ -133,7 +133,38 @@ pub const Dispatcher = struct {
         }, .{ .emit_null_optional_fields = false });
     }
 
-    fn deliver(self: Dispatcher, a: A, sub: Subscription, msg: Message, stamp: S) !void {
+    const Prepared = struct {
+        msg: Message,
+        stamp: S,
+
+        fn init(a: A, io: std.Io, message: Message) !Prepared {
+            for ([_]S{ message.body, message.id, message.topic, message.subject }) |text| {
+                if (!std.unicode.utf8ValidateSlice(text)) return error.InvalidMessage;
+            }
+            for (message.attributes) |attr| {
+                for ([_]S{ attr.name, attr.kind, attr.value }) |text| {
+                    if (!std.unicode.utf8ValidateSlice(text)) return error.InvalidMessage;
+                }
+            }
+            var msg = message;
+            if (msg.id.len == 0) msg.id = try c.uuid(a, io);
+            const stamp = try dates.format(a, msg.timestamp_ms orelse std.Io.Timestamp.now(io, .real).toMilliseconds(), .iso_millis);
+            return .{ .msg = msg, .stamp = stamp };
+        }
+    };
+
+    /// Send directly to one destination. Only fanout applies subscription filters.
+    pub fn deliver(self: Dispatcher, io: std.Io, sub: Subscription, message: Message) !void {
+        var scratch = std.heap.ArenaAllocator.init(c.heap);
+        defer scratch.deinit();
+        const a = scratch.allocator();
+        return self.sendPrepared(a, sub, try .init(a, io, message));
+    }
+
+    fn sendPrepared(self: Dispatcher, a: A, sub: Subscription, prepared: Prepared) !void {
+        const msg = prepared.msg;
+        const stamp = prepared.stamp;
+        if (!std.unicode.utf8ValidateSlice(self.base_endpoint) or !std.unicode.utf8ValidateSlice(sub.arn)) return error.InvalidEndpoint;
         const is = std.ascii.eqlIgnoreCase;
         if (is(sub.protocol, "lambda")) return error.LambdaNotImplemented;
         const queue = is(sub.protocol, "sqs");
@@ -151,9 +182,8 @@ pub const Dispatcher = struct {
     }
 
     pub fn fanout(self: Dispatcher, a: A, io: std.Io, message: Message, subscriptions: []const Subscription) ![]Outcome {
-        var msg = message;
-        if (msg.id.len == 0) msg.id = try c.uuid(a, io);
-        const stamp = try dates.format(a, msg.timestamp_ms orelse std.Io.Timestamp.now(io, .real).toMilliseconds(), .iso_millis);
+        const prepared = try Prepared.init(a, io, message);
+        const msg = prepared.msg;
         const outcomes = try a.alloc(Outcome, subscriptions.len);
         var scratch = std.heap.ArenaAllocator.init(c.heap);
         defer scratch.deinit();
@@ -165,7 +195,7 @@ pub const Dispatcher = struct {
                 .body => try sub.filter.matchBody(temp, msg.body),
             } };
             if (!outcome.matched) continue;
-            self.deliver(temp, sub, msg, stamp) catch |err| {
+            self.sendPrepared(temp, sub, prepared) catch |err| {
                 if (err == error.OutOfMemory or err == error.Canceled) return err;
                 outcome.failure = err;
             };
@@ -218,6 +248,29 @@ test "raw messages retain attributes, envelopes carry identity and fanout contin
     try t.expectEqual(error.UnknownTarget, outcomes[0].?);
     try t.expectEqual(error.LambdaNotImplemented, outcomes[1].?);
     try t.expect(outcomes[2] == null);
+}
+
+test "direct delivery skips subscription filtering and releases its temporary envelope" {
+    const t = std.testing;
+    var app = try Emulator.init(t.io, .{});
+    defer app.deinit();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const create = try app.request(a, .{ .method = .POST, .path = "sqs/", .query = "Action=CreateQueue&QueueName=tasks" });
+    try t.expectEqual(.ok, create.status);
+    const dispatcher = Dispatcher{ .queues = &app };
+    const sub = Subscription{ .protocol = "sqs", .endpoint = "tasks", .filter = try Policy.parse(a, "{\"k\":[\"absent\"]}") };
+    const message = Message{ .topic = "work", .body = "start" };
+    try dispatcher.deliver(t.io, sub, message);
+    try t.expectError(error.InvalidMessage, dispatcher.deliver(t.io, sub, .{ .topic = "work", .body = "\xff" }));
+    try t.expectError(error.SQSAdapterUnavailable, (Dispatcher{}).deliver(t.io, sub, message));
+    try t.expectError(error.HTTPAdapterUnavailable, dispatcher.deliver(t.io, .{ .protocol = "http", .endpoint = "http://localhost/" }, message));
+    _ = arena.reset(.free_all);
+    const messages = try c.list(&app.store, a, "msg/tasks/");
+    try t.expectEqual(1, messages.len);
+    const envelope = try c.parse(a, try c.str(messages[0], "body"));
+    try t.expectEqualStrings("start", c.text(envelope, "Message"));
 }
 
 test "HTTP adapters deliver on loopback, report a non-2xx and preserve the SNS identity" {
