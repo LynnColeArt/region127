@@ -2,7 +2,7 @@
 
 Flocizig is a local AWS emulator and embeddable Zig library. It ports the eight HTTP services in [Flocigo](https://github.com/LynnColeArt/flocigo/tree/2eb62ee5a431f1f70d9e396943ccca71ad84b13b) to Zig 0.16.0. The server builds from the Zig standard library alone. Development and verification use Linux x86-64.
 
-See [functional coverage](PARITY.md) for the operation list and deliberate differences. The [benchmark report](BENCHMARKS.md) compares the same workloads on Zig, Go and Java.
+See [functional coverage](PARITY.md) for the operation list and deliberate differences. The [benchmark report](BENCHMARKS.md) and [offline explorer](bench/explorer.html) compare Zig, Go, the JVM and native Java. The [memory results](MEMORY.md) cover storage reuse, lifetime tests and external instrumentation.
 
 ## Run locally
 
@@ -80,11 +80,24 @@ The importer reads Flocigo v1 `ddb/store.json` and `eventbridge/store.json`. It 
 
 Run `zig build example` to exercise [the in-process S3 example](examples/embedded.zig). The package exports the `flocizig` module and [its public types](src/root.zig). Create one `Emulator`, keep it at a stable address and give each `request` its own arena. Pass the decoded path without a leading slash and a separate query string. Consume the response before releasing the input and resetting the arena. Call `deinit` after outstanding requests finish.
 
+For a sibling project, add the following entry inside `.dependencies` in your `build.zig.zon`.
+
+```zig
+.flocizig = .{ .path = "../flocizig" },
+```
+
+In `build.zig`, use the same target and optimization mode as the consuming module. Here `root` is that module.
+
+```zig
+const dep = b.dependency("flocizig", .{ .target = target, .optimize = optimize });
+root.addImport("flocizig", dep.module("flocizig"));
+```
+
 Use `registerRunner` for a thread-safe in-process Lambda callback and `waitForIdle` after submitting asynchronous events. Callbacks own their deadlines and return static or job-arena data. The [delivery module](src/delivery.zig) supports SNS subscriptions and EventBridge dispatch with an explicitly supplied queue emulator or HTTP client. The [signing module](src/signing.zig) exposes canonicalization, SigV4 signing and fixture verification. Use [errmap](src/errmap.zig) to look up protocol-specific statuses or render S3, DynamoDB and SQS errors in a request arena.
 
 ## Memory and failure handling
 
-Use Debug for development and ReleaseSafe for optimized execution. Both retain Zig's bounds and arithmetic checks. The store copies retained data, including vector coordinates. Read operations can share a lock. Writers journal changes and roll back unsuccessful requests. Handlers serialize or copy response data before unlocking. A request arena stays alive through the response write. Asynchronous jobs own copies of their inputs.
+Use Debug for development and ReleaseSafe for optimized execution. Both retain Zig's bounds and arithmetic checks. Each emulator has a dedicated checked allocator for retained data, including vector coordinates. Read operations can share a lock. Writers journal changes and roll back unsuccessful requests. Handlers serialize or copy response data before unlocking. A request arena stays alive through the response write. Asynchronous jobs own copies of their inputs.
 
 | Resource | Limit |
 | --- | --- |

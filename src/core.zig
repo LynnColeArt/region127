@@ -616,6 +616,11 @@ fn allocationTrial(owner: A) !void {
 
 test "rollback and release ownership at every allocation failure" {
     try std.testing.checkAllAllocationFailures(std.testing.allocator, allocationTrial, .{});
+    // Exercise individual allocations under malloc interceptors too, without
+    // a slab or a debug allocator between the store and the heap checker.
+    if (@import("builtin").link_libc) {
+        try std.testing.checkAllAllocationFailures(std.heap.c_allocator, allocationTrial, .{});
+    }
 }
 
 test "overwriting an entry accepts a key borrowed from its displaced data" {

@@ -54,7 +54,11 @@ pub const Emulator = struct {
         // Keep the allocator at a stable address when returning the Emulator.
         const owner = try c.heap.create(StoreHeap);
         owner.* = .init;
-        if (@import("builtin").is_test) owner.backing_allocator = std.testing.allocator;
+        if (@import("builtin").is_test) {
+            // Keep small-block checks enabled in both test modes. Only the
+            // external instrumentation builds link libc for heap tracking.
+            owner.backing_allocator = if (@import("builtin").link_libc) std.heap.c_allocator else std.testing.allocator;
+        }
         var self = Emulator{
             .io = io,
             .store = .{ .port = options.port, .map = .init(owner.allocator()) },

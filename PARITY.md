@@ -17,12 +17,14 @@ The [matrix](tests/operations.py) requires each of the **101 operation names** b
 | S3 Vectors | 14 | `CreateVectorBucket`, `CreateVectorIndex`, `DeleteVectorBucket`, `DeleteVectorIndex`, `DeleteVectors`, `GetVectorBucket`, `GetVectorIndex`, `GetVectors`, `ListVectorBuckets`, `ListVectorIndexes`, `ListVectors`, `PutVectors`, `QueryVectors`, `SearchVectors` |
 | Lambda | 6 | `CreateFunction`, `DeleteFunction`, `GetFunction`, `DownloadCode`, `Invoke`, `ListFunctions` |
 
-The same **56 scenarios** produced **758 matched responses from each server** per build mode. This includes happy paths, errors, empty JSON requests, paging, restarts, timeouts and asynchronous work. [The differential test](tests/parity.py) starts fresh processes, checks fixture assertions and compares the response records within each test.
+The same **58 scenarios** produced **1,441 matched responses from each server** per build mode. This includes happy paths, errors, empty JSON requests, paging, restarts, timeouts and asynchronous work. [The differential test](tests/parity.py) starts fresh processes, checks fixture assertions and compares the response records within each test.
 
 - It compares service, operation, method, HTTP status, application headers and decoded bodies. Generated identifiers, clocks, host addresses, temporary filenames and opaque tokens are normalized. Tests use returned handles to fetch subsequent pages, read messages or finish uploads.
 - JSON object field order is immaterial. The comparison decodes embedded JSON in selected fields and rounds floating-point responses to six decimal places. XML comparison uses local element names and values, preserving repeated-element order. It ignores namespace spelling, attributes and the order between unrelated siblings.
 - Other payloads compare by byte length and SHA-256. For Lambda output containing the generated request ID, the fixture checks the actual value before normalization. Timeout log text can vary by host.
 - Transport headers such as `Date` and `Content-Length` are excluded from the cross-server comparison. [Transport tests](tests/transport.py) separately cover byte framing, pipelining, keep-alive, deadlines and invalid requests. Concurrent completions can arrive in a different order, so the comparison uses counts of records per test.
+
+Two [client workflows](tests/test_workflow.py) exercise shared state in a single process. One publishes an object through all eight services, uses the same resource name in each and verifies which data persists across restart. The client relays a matching event to SQS. It decodes the Step Functions output and serializes that JSON with sorted keys before requiring a byte-exact Kinesis round trip. The other applies 256 generated writes, reads, copies and deletes to S3 and a DynamoDB catalog. It checks the results against an independent model, including the two different sort orders, paged queries and a rejected self-copy.
 
 ## Additional paired requests
 
@@ -38,7 +40,7 @@ Of **626 responses per server**, **608 matched** under the same normalization. F
 | 5 | UpdateItem with `SET title = pk` and different return modes | Syntax error | Copies the attribute and returns the requested fields |
 | 3 | TransactGetItems with a projection and a missing item | HTTP 500 | Returns the projection and an empty entry for the missing item |
 
-Together the suites compare **1,384 HTTP responses per server per build mode**. **1,366** match and **18** have explicit differing expectations. These counts describe the selected fixtures. They do not estimate the probability of compatibility with an arbitrary AWS application.
+Together the suites compare **2,067 HTTP responses per server per build mode**. **2,049** match and **18** have explicit differing expectations. These counts describe the selected fixtures. They do not estimate the probability of compatibility with an arbitrary AWS application.
 
 ## SDK and Flocigo routes
 
@@ -88,8 +90,8 @@ The [test runner](tests/check.py) combines the following checks for each Zig bui
 
 | Group | Tests |
 | --- | ---: |
-| Zig unit and ownership checks | 41 |
-| Shared scenarios against Zig and Go | 56 |
+| Zig unit and ownership checks | 43 |
+| Shared scenarios against Zig and Go | 58 |
 | Paired edge cases, one group per service | 8 |
 | Snapshot conversion | 3 |
 | HTTP smoke | 14 |
@@ -100,8 +102,8 @@ The [test runner](tests/check.py) combines the following checks for each Zig bui
 | Additional DynamoDB and SQS operations | 10 |
 | boto3 | 15 |
 | AWS SDK for Go v2 | 8 |
-| **Total per mode** | **191** |
+| **Total per mode** | **195** |
 
 Unit tests run with Zig's leak-checking allocator, inject allocation failures into store mutations and exercise cross-request data lifetimes. Eight [allocation failure tests](src/allocation_test.zig) fail each allocation in turn during a representative request to each service and check that the original state remains readable afterwards. Integration tests check rollback on snapshot failure, simultaneous transaction readers, overwrites during response transmission, hostile ZIP paths, runtime timeouts, oversized bodies and malformed requests. These checks sample many inputs. They cannot establish equivalence for every request, timing or failure mode.
 
-See [how to run the tests](README.md#verify) and [the performance report](BENCHMARKS.md).
+See the [memory checks](MEMORY.md), [how to run the tests](README.md#verify) and [the performance report](BENCHMARKS.md).
