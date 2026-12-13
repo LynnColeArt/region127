@@ -32,5 +32,10 @@ pub fn build(b: *std.Build) void {
     b.step("migrate", "Import Flocigo snapshots into a new directory").dependOn(&migrate.step);
     b.step("migration-tool", "Install the offline importer").dependOn(&b.addInstallArtifact(importer, .{}).step);
     const tests = b.addTest(.{ .root_module = exe.root_module });
-    b.step("test", "Run unit tests").dependOn(&b.addRunArtifact(tests).step);
+    const run_tests = b.addRunArtifact(tests);
+    if (b.option([]const u8, "error-cases", "Error fixtures from Flocigo's internal/errmap")) |path| {
+        run_tests.addFileInput(.{ .cwd_relative = path });
+        run_tests.setEnvironmentVariable("FLOCIZIG_ERROR_CASES", path);
+    }
+    b.step("test", "Run unit tests").dependOn(&run_tests.step);
 }

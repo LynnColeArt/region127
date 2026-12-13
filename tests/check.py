@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,14 @@ def build_go(repository, work):
     run("go", "test", "./...", cwd=work)
     run("go", "build", "-trimpath", "-ldflags=-s -w", "-o", server, "./cmd/floci",
         cwd=work, env={**os.environ, "CGO_ENABLED": "0"})
+    # The independent Go catalog is not mounted in the server. Generate
+    # live examples only after building the unaltered reference.
+    shutil.copyfile(ROOT / "tests/fixtures/catalog_test.go",
+                    work / "internal/errmap/flocizig_catalog_test.go")
+    cases = work / "error-cases.ndjson"
+    run("go", "test", "-count=1", "-run", "^TestFlocizigCatalog$", "./internal/errmap",
+        cwd=work, env={**os.environ, "FLOCIZIG_ERROR_CASES": str(cases)})
+    print(f"Collected {len(cases.read_bytes().splitlines())} rendered errors from Go", flush=True)
     return server
 
 
@@ -64,6 +73,7 @@ def main():
     args = parser.parse_args()
     os.environ["SERVER"] = str(DEFAULT)
     os.environ.pop("RUNTIME_FLAGS", None)
+    os.environ.pop("FLOCIZIG_ERROR_CASES", None)
     run("zig", "version")
     run("zig", "fmt", "--check", "build.zig", "build.zig.zon", "src", "examples")
     if args.sdk:
@@ -74,7 +84,8 @@ def main():
             go_smoke(go)
         for mode in (("Debug", "ReleaseSafe") if args.mode == "both" else (args.mode,)):
             optimize = "-Doptimize=" + mode
-            run("zig", "build", "test", optimize, "--summary", "all")
+            cases = ["-Derror-cases=" + str(Path(tmp) / "error-cases.ndjson")] if go else []
+            run("zig", "build", "test", optimize, *cases, "--summary", "all")
             run("zig", "build", "example", optimize)
             run("zig", "build", optimize)
             if go:

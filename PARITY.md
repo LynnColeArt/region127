@@ -63,13 +63,15 @@ S3 accepts configuration PUT and DELETE requests for `acl`, `cors`, `website`, `
 
 SNS remains a library surface. [Dispatcher](src/delivery.zig) supports direct delivery and filtered fan-out to SQS or HTTP, including raw messages or notification envelopes. It also supports EventBridge target selection and delivery. Lambda destinations return `LambdaNotImplemented`. The server exposes no SNS topic lifecycle API.
 
+The [embedded error catalog](src/errmap.zig) provides 108 canonical codes. Its family mappings cover 56 S3, 31 DynamoDB and 29 SQS cases, including shared codes. Like the reference library, it is independent of the HTTP services' own renderers. The [Go fixture](tests/fixtures/catalog_test.go) renders every code and two unknown codes for all three families twice, with defaults and with overrides. The Zig test checks all 660 statuses, header sets and exact body bytes separately from the HTTP scenarios. The Zig helper rejects invalid UTF-8, unsafe header values and conflicting extra JSON members.
+
 ## Verification
 
 The [test runner](tests/check.py) combines the following checks for each Zig build. The counts below apply to each build separately. The 656 HTTP comparisons are part of the shared scenarios.
 
 | Group | Tests |
 | --- | ---: |
-| Zig unit and ownership checks | 37 |
+| Zig unit and ownership checks | 40 |
 | Shared scenarios against Zig and Go | 48 |
 | Snapshot conversion | 3 |
 | HTTP smoke | 14 |
@@ -80,7 +82,7 @@ The [test runner](tests/check.py) combines the following checks for each Zig bui
 | Additional DynamoDB and SQS operations | 10 |
 | boto3 | 15 |
 | AWS SDK for Go v2 | 8 |
-| **Total per mode** | **168** |
+| **Total per mode** | **171** |
 
 Unit tests run with Zig's leak-checking allocator, inject allocation failures into store mutations and exercise cross-request data lifetimes. Eight [allocation failure tests](src/allocation_test.zig) fail each allocation in turn during a representative request to each service and check that the original state remains readable afterwards. Integration tests check rollback on snapshot failure, simultaneous transaction readers, overwrites during response transmission, hostile ZIP paths, runtime timeouts, oversized bodies and malformed requests. These checks sample many inputs. They cannot establish equivalence for every request, timing or failure mode.
 

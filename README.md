@@ -80,7 +80,7 @@ The importer reads Flocigo v1 `ddb/store.json` and `eventbridge/store.json`. It 
 
 Run `zig build example` to exercise [the in-process S3 example](examples/embedded.zig). The package exports the `flocizig` module and [its public types](src/root.zig). Create one `Emulator`, keep it at a stable address and give each `request` its own arena. Pass the decoded path without a leading slash and a separate query string. Consume the response before releasing the input and resetting the arena. Call `deinit` after outstanding requests finish.
 
-Use `registerRunner` for a thread-safe in-process Lambda callback and `waitForIdle` after submitting asynchronous events. Callbacks own their deadlines and return static or job-arena data. The [delivery module](src/delivery.zig) supports SNS subscriptions and EventBridge dispatch with an explicitly supplied queue emulator or HTTP client. The [signing module](src/signing.zig) exposes canonicalization, SigV4 signing and fixture verification.
+Use `registerRunner` for a thread-safe in-process Lambda callback and `waitForIdle` after submitting asynchronous events. Callbacks own their deadlines and return static or job-arena data. The [delivery module](src/delivery.zig) supports SNS subscriptions and EventBridge dispatch with an explicitly supplied queue emulator or HTTP client. The [signing module](src/signing.zig) exposes canonicalization, SigV4 signing and fixture verification. Use [errmap](src/errmap.zig) to look up protocol-specific statuses or render S3, DynamoDB and SQS errors in a request arena.
 
 ## Memory and failure handling
 
@@ -116,6 +116,6 @@ python3 -m venv /tmp/flocizig-sdk
 /tmp/flocizig-sdk/bin/python tests/check.py --mode both --go ../flocigo --sdk --go-sdk
 ```
 
-The three optional switches work independently. `--go` builds the committed Go revision in a temporary directory, runs its tests, checks both servers against the [same fixtures](tests/parity.py) and verifies migration. The SDK tests use local fixture credentials. See [testing results and boundaries](PARITY.md) before relying on a particular service.
+The three optional switches work independently. `--go` builds the committed Go revision in a temporary directory, runs its tests, checks both servers against the [same fixtures](tests/parity.py) and verifies migration. It also generates fresh reference data for the embedded error catalog test, which is skipped without the Go checkout. The SDK tests use local fixture credentials. See [testing results and boundaries](PARITY.md) before relying on a particular service.
 
 For performance measurements, follow [the reproduction instructions](BENCHMARKS.md#reproduce). The benchmark builds committed copies of all three projects and checks each measured workload.
