@@ -139,3 +139,77 @@ test "custom Lambda callbacks support both invocation modes and own async input"
     try app.waitForIdle();
     try t.expectEqual(2, runtime.calls.load(.monotonic));
 }
+
+test "all services own their state after the caller frees each request" {
+    const t = std.testing;
+    var app = try Emulator.init(t.io, .{});
+    defer app.deinit();
+    const Case = struct {
+        method: std.http.Method = .POST,
+        path: S,
+        target: S = "",
+        body: S = "",
+        contains: S = "",
+    };
+    const steps = [_]Case{
+        .{ .method = .PUT, .path = "one" },
+        .{ .method = .PUT, .path = "one/file", .body = "binary\x00bytes\xff" },
+        .{ .path = "ddb/", .target = "DynamoDB_20120810.CreateTable", .body =
+        \\{"TableName":"books","KeySchema":[{"AttributeName":"id","KeyType":"HASH"}],"AttributeDefinitions":[{"AttributeName":"id","AttributeType":"S"}]}
+        },
+        .{ .path = "ddb/", .target = "DynamoDB_20120810.PutItem", .body =
+        \\{"TableName":"books","Item":{"id":{"S":"test"},"title":{"S":"Huckleberry Finn"}}}
+        },
+        .{ .path = "sqs/", .body = "Action=CreateQueue&QueueName=owned" },
+        .{ .path = "sqs/owned", .body = "Action=SendMessage&MessageBody=queued" },
+        .{ .path = "s3vectors/", .target = "S3Vectors.CreateVectorBucket", .body =
+        \\{"vectorBucketName":"sample-bucket"}
+        },
+        .{ .path = "s3vectors/", .target = "S3Vectors.CreateVectorIndex", .body =
+        \\{"vectorBucketName":"sample-bucket","indexName":"main","dimension":2}
+        },
+        .{ .path = "s3vectors/", .target = "S3Vectors.PutVectors", .body =
+        \\{"vectorBucketName":"sample-bucket","indexName":"main","vectors":[{"key":"xy","data":[1,2],"metadata":{"color":"red"}}]}
+        },
+        .{ .path = "eventbridge/", .target = "AWSEvents.PutRule", .body =
+        \\{"Name":"my-rule","Description":"watching","EventPattern":"{\"source\":[\"owner\"]}"}
+        },
+        .{ .path = "kinesis/", .target = "Kinesis_20131202.CreateStream", .body =
+        \\{"StreamName":"queue-logs","ShardCount":1}
+        },
+        .{ .path = "kinesis/", .target = "Kinesis_20131202.PutRecord", .body =
+        \\{"StreamName":"queue-logs","PartitionKey":"id","Data":"value"}
+        },
+        .{ .path = "sfn/", .target = "AWSStepFunctions.CreateStateMachine", .body =
+        \\{"name":"workflow","definition":"{\"StartAt\":\"ok\",\"States\":{\"ok\":{\"Type\":\"Succeed\"}}}"}
+        },
+        .{ .path = "2015-03-31/functions", .body =
+        \\{"FunctionName":"hello","Runtime":"floci/echo","Code":{"ZipFile":"UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA=="}}
+        },
+        .{ .method = .GET, .path = "one/file", .contains = "binary\x00bytes\xff" },
+        .{ .path = "ddb/", .target = "DynamoDB_20120810.GetItem", .body =
+        \\{"TableName":"books","Key":{"id":{"S":"test"}}}
+        , .contains = "Huckleberry Finn" },
+        .{ .path = "sqs/owned", .body = "Action=ReceiveMessage", .contains = "queued" },
+        .{ .path = "s3vectors/", .target = "S3Vectors.GetVectors", .body =
+        \\{"vectorBucketName":"sample-bucket","indexName":"main","keys":["xy"],"returnData":true}
+        , .contains = "red" },
+        .{ .path = "eventbridge/", .target = "AWSEvents.DescribeRule", .body =
+        \\{"Name":"my-rule"}
+        , .contains = "watching" },
+        .{ .path = "kinesis/", .target = "Kinesis_20131202.ListStreams", .body = "{}", .contains = "queue-logs" },
+        .{ .path = "sfn/", .target = "AWSStepFunctions.ListStateMachines", .body = "{}", .contains = "workflow" },
+        .{ .path = "2015-03-31/functions/hello/invocations", .body = "invoked", .contains = "invoked" },
+    };
+    for (steps) |step| {
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var request = Request{ .method = step.method, .path = try a.dupe(u8, step.path), .query = "", .body = try a.dupe(u8, step.body) };
+        if (step.target.len > 0) try request.headers.append(a, .{ .name = "x-amz-target", .value = try a.dupe(u8, step.target) });
+        const response = try app.request(a, request);
+        errdefer std.debug.print("{s} {s}: {s}\n", .{ step.path, step.target, response.body });
+        try t.expect(response.status.class() == .success);
+        try t.expect(std.mem.find(u8, response.body, step.contains) != null);
+    }
+}
