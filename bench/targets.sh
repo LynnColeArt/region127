@@ -22,12 +22,14 @@ done
     go version
     zig build -Doptimize=ReleaseSafe --prefix "$work/zig-host"
     zig build -Doptimize=ReleaseSafe -Dcpu=x86_64_v2 --prefix "$work/zig-v2"
-    GOAMD64=v1 go build -o "$work/load" bench/*.go
+    GOAMD64=v1 go build -trimpath -o "$work/load" bench/*.go
     cd "$work/go"
     for cpu in v1 v2; do
         GOAMD64="$cpu" CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$work/go-$cpu" ./cmd/floci
     done
     sha256sum "$work"/zig-*/bin/flocizig "$work"/go-v? "$work/load"
 ) >&2
-python3 "$work/zig/bench/targets.py" "$work/measurements.csv" --bin-dir "$work" >&2
-cat "$work/measurements.csv"
+{
+    python3 "$work/zig/bench/targets.py" "$work/measurements.csv" --bin-dir "$work" >&2
+    cat "$work/measurements.csv"
+}
