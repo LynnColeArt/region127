@@ -154,3 +154,72 @@ class S3Corrections(Case):
         upload = ET.fromstring(raw).findtext(".//{*}UploadId")
         self.request("DELETE", "/uploads/other?uploadId=" + upload, status=404)
         self.request("GET", "/uploads/name?uploadId=" + upload)
+
+
+class LambdaSafety(Case):
+    def test_runtime_requires_opt_in(self):
+        from test_lambda import function, package, create, BASE
+        create(self.server, function("safe", package("echo hello"), runtime="provided.al2"))
+        for mode in ("RequestResponse", "Event"):
+            h, _ = self.request("POST", BASE + "/safe/invocations", b"{}", {"X-Amz-Invocation-Type": mode}, 403)
+            self.assertEqual(h.getheader("x-amzn-errortype"), "AccessDeniedException")
+
+    def test_unsafe_and_corrupted_archives(self):
+        import json
+        import struct
+        from test_lambda import BASE, function, package
+        archives = [package("echo no", filename=name) for name in
+                    ("../member", "/member", "a/../../member", "a\\member", "C:/member")]
+        original = package("echo ok", compress=False)
+        archives.extend((original.replace(b"echo ok", b"echo no"), original[:-1], original[:44]))
+        pos = original.index(b"PK\x01\x02")
+        for offset, value in ((24, 0xffffffff), (42, 0xfffffffe), (38, 0o120755 << 16)):
+            raw = bytearray(original)
+            struct.pack_into("<I", raw, pos + offset, value)
+            archives.append(raw)
+        for raw in archives:
+            self.request("POST", BASE, json.dumps(function("bad", raw, runtime="provided.al2")), status=400)
+        self.assertEqual(json.loads(self.request("GET", BASE)[1])["Functions"], [])
+
+    def test_delete_during_invocation_and_cleanup(self):
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+        from test_lambda import function, package, create, BASE, poll_file
+        from support import Server
+        server = self.enterContext(Server(flags=["-allow-local-runtimes"]))
+        temp = Path(server.tmp.name)
+        started = temp / "started"
+        script = ('echo ready > "$START"\nsleep 0.2\ncat data/info\ncat')
+        create(server, function("slow", package(script), runtime="provided.al2",
+                                Environment={"Variables": {"START": str(started)}}))
+        path = BASE + "/slow"
+        with ThreadPoolExecutor(1) as pool:
+            result = pool.submit(server.request, "POST", path + "/invocations", b"still running")
+            self.assertEqual(poll_file(started), "ready\n")
+            server.request("DELETE", path, status=204)
+            server.request("GET", path, status=404)
+            self.assertFalse(result.done(), "the process held the store mutex while running")
+            self.assertEqual(result.result()[1], b"fixturestill running")
+        self.assertFalse(list(temp.glob("flocizig-*")))
+        done = temp / "done"
+        create(server, function("asyncFn", package('sleep 0.15\ncat > "$OUTPUT"'), runtime="provided.al2",
+                                Environment={"Variables": {"OUTPUT": str(done)}}))
+        path = BASE + "/asyncFn"
+        server.request("POST", path + "/invocations", b"event", {"x-amz-invocation-type": "Event"}, 202)
+        server.request("DELETE", path, status=204)
+        self.assertEqual(poll_file(done), "event")
+        for _ in range(100):
+            if not list(temp.glob("flocizig-*")):
+                break
+            time.sleep(.01)
+        self.assertFalse(list(temp.glob("flocizig-*")))
+
+    def test_early_pipe_close_cannot_bypass_timeout(self):
+        from test_lambda import function, package, create, BASE
+        from support import Server
+        server = self.enterContext(Server(flags=["-allow-local-runtimes"]))
+        script = "exec 1>&- 2>&-\nexec sleep 5"
+        create(server, function("sleep", package(script), runtime="provided.al2", Timeout=1))
+        h, _ = server.request("POST", BASE + "/sleep/invocations", b"", timeout=3)
+        self.assertEqual(h.getheader("x-amz-function-error"), "TimeoutError")
+        self.assertFalse(list(Path(server.tmp.name).glob("flocizig-*")))

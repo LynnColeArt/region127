@@ -41,7 +41,7 @@ const Service = enum {
 
 fn dispatch(db: *Store, a: A, io: Io, r: Request, svc: Service) !Response {
     switch (svc) {
-        .lambda => return @import("lambda.zig").handle(db, a, r.method, r.path, r.body, r.header("x-amz-invocation-type")),
+        .lambda => return @import("lambda.zig").handle(db, a, io, r),
         .sqs => return @import("sqs.zig").handle(db, a, io, r),
         .s3 => return @import("s3.zig").handle(db, a, io, r),
         else => {},
@@ -179,8 +179,16 @@ pub fn main(init: std.process.Init) !void {
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var port: u16 = 9000;
     var snapshot: ?S = null;
+    var runtime_dir: ?S = null;
     var i: usize = 1;
-    while (i < args.len) : (i += 2) {
+    while (i < args.len) : (i += 1) {
+        if (eq(args[i], "-allow-local-runtimes")) {
+            if (@import("builtin").os.tag != .linux) return error.UnsupportedPlatform;
+            const temp = init.environ_map.get("TMPDIR") orelse "/tmp";
+            if (!std.fs.path.isAbsolute(temp)) return error.InvalidTempDir;
+            runtime_dir = temp;
+            continue;
+        }
         if (i + 1 >= args.len) return error.MissingArgument;
         const value = args[i + 1];
         if (eq(args[i], "-addr") and starts(value, "127.0.0.1:")) {
@@ -189,12 +197,15 @@ pub fn main(init: std.process.Init) !void {
             try Io.Dir.cwd().createDirPath(io, value);
             snapshot = try join(init.arena.allocator(), &.{ value, "flocizig-v1.json" });
         } else return error.InvalidArgument;
+        i += 1;
     }
     const addr = try Io.net.IpAddress.parseIp4("127.0.0.1", port);
     var server = try addr.listen(io, .{ .reuse_address = true });
     defer server.deinit(io);
-    var db = Store{ .port = port };
+    var db = Store{ .port = port, .runtime_dir = runtime_dir };
     defer db.deinit();
+    defer db.runtime_jobs.cancel(io);
+    if (runtime_dir != null) std.log.warn("Local Lambda runtimes enabled. Uploaded programs run with your user privileges.", .{});
     _ = try @import("events.zig").create(&db, init.arena.allocator(), io, "default");
     db.snapshot = snapshot;
     try db.restore(io);
@@ -262,4 +273,5 @@ test {
     _ = @import("event_pattern.zig");
     _ = @import("ddb_condition.zig");
     _ = @import("ddb_update.zig");
+    _ = @import("lambda.zig");
 }
