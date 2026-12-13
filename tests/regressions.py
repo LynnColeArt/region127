@@ -99,6 +99,27 @@ class DynamoDBCorrections(Case):
                          ReturnValuesOnConditionCheckFailure="ALL_OLD")
         self.assertEqual(err["Item"]["n"]["N"], "9007199254740996")
 
+    def test_exact_sorted_pages_preserve_requested_values(self):
+        from test_ddb import TABLE, PK, comparison, put
+        values = ["-1e125", "-0.000001", "0", "1e-130", "1.00", "1.00000000000000001",
+                  "9007199254740992", "9007199254740993", "9.99e125"]
+        docs = [put(n, title={"S": 'escaped "quote" with 雪'}, data={"L": [{"N": n}]}) for n in values]
+        for req in reversed(docs):
+            self.call("PutItem", **req)
+        for forward in (True, False):
+            rows = []
+            opts = dict(TableName=TABLE, KeyConditions=dict(pk=comparison("EQ", PK)),
+                        ScanIndexForward=forward, Limit=2)
+            for _ in range(len(docs)):
+                page = self.call("Query", **opts)
+                rows.extend(page["Items"])
+                if "LastEvaluatedKey" not in page:
+                    break
+                self.assertEqual(page["LastEvaluatedKey"]["sk"], rows[-1]["sk"])
+                opts["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+            expected = [req["Item"] for req in docs]
+            self.assertEqual(rows, expected if forward else expected[::-1])
+
     def test_document_updates(self):
         from test_ddb import spec, put
         self.call("PutItem", **put(1, profile={"M": {"name": {"S": "old"}}}, tags={"SS": ["x", "y"]},

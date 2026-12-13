@@ -131,7 +131,7 @@ fn rank(ch: u8) u8 {
         else => 0,
     };
 }
-fn scalarOrder(k: Kind, x: S, y: S) !Order {
+pub fn scalarOrder(k: Kind, x: S, y: S) !Order {
     switch (k) {
         .S => return std.mem.order(u8, x, y),
         .N => return (try Decimal.parse(x)).order(try Decimal.parse(y)),

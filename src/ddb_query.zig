@@ -49,28 +49,73 @@ pub const Index = struct {
     }
 };
 
+const Decimal = @import("ddb_decimal.zig");
+
+// Only keep scalar keys, not JSON objects, while sorting. Parse numeric
+// keys once so every comparison is exact without reparsing the decimal.
+const SortKey = struct {
+    kind: val.Kind = .S,
+    raw: S = "",
+    number: ?*const Decimal = null,
+
+    fn read(a: A, v: V) !SortKey {
+        const k = try val.kind(v);
+        if (!k.scalar()) return error.InvalidKey;
+        const raw = try c.str(v, @tagName(k));
+        var key = SortKey{ .kind = k, .raw = try a.dupe(u8, raw) };
+        if (k == .N) {
+            const number = try a.create(Decimal);
+            number.* = try Decimal.parse(raw);
+            key.number = number;
+        }
+        return key;
+    }
+
+    fn compare(x: SortKey, y: SortKey) std.math.Order {
+        if (x.raw.len == 0 or y.raw.len == 0 or x.kind != y.kind) return .eq;
+        if (x.kind == .N) return x.number.?.order(y.number.?.*);
+        return val.scalarOrder(x.kind, x.raw, y.raw) catch unreachable;
+    }
+};
+
 const Row = struct {
     data: S,
-    keys: [4]V = @splat(.null),
+    keys: [4]SortKey = @splat(.{}),
+
     // The primary key breaks ties between identical secondary index keys.
     fn read(a: A, bytes: S, item: V, names: [4]S) !Row {
         var row = Row{ .data = bytes };
         for (names, 0..) |name, i| {
             if (name.len == 0) continue;
             const v = c.get(item, name);
-            if (v == .null) continue;
-            const k = try val.kind(v);
-            if (!k.scalar()) return error.InvalidKey;
-            row.keys[i] = try val.wrap(a, k, c.string(try a.dupe(u8, try c.str(v, @tagName(k)))));
+            if (v != .null) row.keys[i] = try SortKey.read(a, v);
         }
         return row;
     }
     fn before(descending: bool, x: Row, y: Row) bool {
         for (x.keys, y.keys) |lhs, rhs| {
-            const order = (val.compare(lhs, rhs) catch null) orelse continue;
+            const order = lhs.compare(rhs);
             if (order != .eq) return if (descending) order == .gt else order == .lt;
         }
         return false;
+    }
+};
+
+// A plain query can copy an entire stored item directly into the response.
+// Items are encoded by our writer or validated during snapshot restore.
+const Item = union(enum) {
+    encoded: S,
+    projected: V,
+
+    pub fn jsonStringify(self: Item, writer: *std.json.Stringify) !void {
+        switch (self) {
+            .encoded => |raw| {
+                try writer.beginWriteRaw();
+                try writer.writer.writeAll(raw);
+                writer.endWriteRaw();
+            },
+            .projected => |v| try writer.write(v),
+        }
     }
 };
 
@@ -115,7 +160,7 @@ pub fn run(db: *c.Store, a: A, table: Table, req: V, scan: bool) !c.Response {
         try rows.append(a, row);
     }
     std.mem.sort(Row, rows.items, reverse, Row.before);
-    var items = val.list(a);
+    var items: std.ArrayList(Item) = .empty;
     var count: usize = 0;
     var scanned: usize = 0;
     var bytes: usize = 0;
@@ -123,22 +168,29 @@ pub fn run(db: *c.Store, a: A, table: Table, req: V, scan: bool) !c.Response {
         if (scanned == limit or (scanned != 0 and bytes + row.data.len > 1024 * 1024)) break;
         bytes += row.data.len;
         scanned += 1;
-        const item = try c.parse(a, row.data);
-        if (!try filter.matches(a, item)) continue;
-        count += 1;
-        if (!count_only) try items.array.append(try projection.project(a, item));
+        if (filter.program.items.len == 0 and (count_only or projection.empty())) {
+            count += 1;
+            if (!count_only) try items.append(a, .{ .encoded = row.data });
+        } else {
+            const item = try c.parse(a, row.data);
+            if (!try filter.matches(a, item)) continue;
+            count += 1;
+            if (!count_only) try items.append(a, .{ .projected = try projection.project(a, item) });
+        }
     }
-    var out = c.object();
-    try out.object.put(a, "Count", .{ .integer = @intCast(count) });
-    try out.object.put(a, "ScannedCount", .{ .integer = @intCast(scanned) });
-    if (items.array.items.len != 0) try out.object.put(a, "Items", items);
+    var last_key: ?V = null;
     if (scanned > 0 and scanned < rows.items.len) {
         const last = rows.items[scanned - 1];
         var lek = c.object();
-        for (names, last.keys) |name, v| if (name.len > 0) {
-            try lek.object.put(a, name, v);
+        for (names, last.keys) |name, key| if (name.len > 0 and key.raw.len > 0) {
+            try lek.object.put(a, name, try val.wrap(a, key.kind, c.string(key.raw)));
         };
-        try out.object.put(a, "LastEvaluatedKey", lek);
+        last_key = lek;
     }
-    return c.json(a, out);
+    return c.toJson(a, .{
+        .Count = count,
+        .ScannedCount = scanned,
+        .Items = if (items.items.len != 0) items.items else null,
+        .LastEvaluatedKey = last_key,
+    });
 }

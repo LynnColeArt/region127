@@ -56,7 +56,8 @@ fn write(db: *Store, a: A, ref: Reference, op: Write, req: V) !Result {
     if (!eq(failure, "ALL_OLD") and !eq(failure, "NONE")) return error.InvalidReturnValues;
     const cond = try Condition.read(a, req, "ConditionExpression", "Expected");
     if (op == .ConditionCheck and cond.program.items.len == 0) return error.InvalidExpression;
-    const old = if (db.get(ref.id)) |raw| try c.parse(a, raw) else V.null;
+    const needs_old = op == .Update or cond.program.items.len != 0 or eq(rv, "ALL_OLD");
+    const old = if (!needs_old) V.null else if (db.get(ref.id)) |raw| try c.parse(a, raw) else V.null;
     if (!try cond.matches(a, old)) return .{ .failed = true, .attrs = if (eq(failure, "ALL_OLD")) old else .null };
     var attrs = if (eq(rv, "ALL_OLD")) old else V.null;
     switch (op) {
