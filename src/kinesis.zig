@@ -41,6 +41,15 @@ pub fn invalid(a: A, message: S) !Response {
 fn expired(a: A, message: S) !Response {
     return fault(a, "ExpiredIteratorException", message);
 }
+// The Go JSON adapter reads numbers as float64 and truncates towards zero.
+// Reject non-finite and out-of-range conversions before the integer cast.
+fn requestInt(v: V, name: S) i64 {
+    const raw = c.get(v, name);
+    if (raw == .integer) return raw.integer;
+    const x = c.asFloat(raw) catch return 0;
+    if (x < -0x1p63 or x >= 0x1p63) return 0;
+    return @intFromFloat(x);
+}
 fn validName(n: S) bool {
     if (n.len == 0 or n.len > 128) return false;
     for (n) |ch| if (!std.ascii.isAlphanumeric(ch) and ch != '-' and ch != '_' and ch != '.') return false;
@@ -161,7 +170,8 @@ fn getRecords(db: *Store, a: A, v: V, sdk: bool) !Response {
     if (!validShard(it.h, try std.fmt.parseInt(usize, size, 10))) return expired(a, "The shard for this iterator no longer exists.");
     const len = try length(db, a, it.s, it.h);
     it.e = @min(len, it.e);
-    const limit = c.number(v, "Limit", 1, 1000) catch 1000;
+    const requested = requestInt(v, "Limit");
+    const limit: usize = if (requested > 0 and requested < 1000) @intCast(requested) else 1000;
     const records = try a.alloc(V, @min(limit, len - it.e));
     for (records) |*record| {
         const key = try recordKey(a, it.s, it.h, it.e);
@@ -216,8 +226,7 @@ pub fn handle(db: *Store, a: A, target: S, v: V, io: c.Io, sdk: bool) !Response 
         },
         .CreateStream => {
             if (!validName(n)) return invalid(a, "StreamName must match [a-zA-Z0-9_.-]+ and be 1..128 chars.");
-            const raw = c.get(v, "ShardCount");
-            const count = if (raw == .integer) @max(1, raw.integer) else 1;
+            const count = @max(1, requestInt(v, "ShardCount"));
             if (count > max_shards) return invalid(a, try fmt(a, "ShardCount {d} exceeds limit 1000.", .{count}));
             if (db.get(k) != null) return fault(a, "ResourceInUseException", try fmt(a, "Stream {s} already exists.", .{n}));
             try db.save(k, try c.encode(a, count));
@@ -237,8 +246,8 @@ pub fn handle(db: *Store, a: A, target: S, v: V, io: c.Io, sdk: bool) !Response 
             return describe(db, a, op, n, count);
         },
         .IncreaseStreamRetentionPeriod, .DecreaseStreamRetentionPeriod => {
-            const hours = c.get(v, "RetentionPeriodHours");
-            try db.save(try c.join(a, &.{ "retention", n }), try c.encode(a, if (hours == .integer and hours.integer != 0) hours.integer else 24));
+            const hours = requestInt(v, "RetentionPeriodHours");
+            try db.save(try c.join(a, &.{ "retention", n }), try c.encode(a, if (hours != 0) hours else 24));
             return .{};
         },
         .UpdateShardCount => return json(a, .{ .CurrentShardCount = count }),

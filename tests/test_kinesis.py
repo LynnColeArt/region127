@@ -34,6 +34,22 @@ class Kinesis(Case):
         self.call("DeleteStream", StreamName="demo")
         self.fault("DescribeStream", "ResourceNotFoundException", StreamName="demo")
 
+    def test_truncate_wire_numbers_and_resume_iterator(self):
+        name = "sample"
+        self.call("CreateStream", StreamName=name, ShardCount=2.75)
+        self.call("IncreaseStreamRetentionPeriod", StreamName=name, RetentionPeriodHours=49.75)
+        stream = self.call("DescribeStream", StreamName=name)["StreamDescription"]
+        self.assertEqual(len(stream["Shards"]), 2)
+        self.assertEqual(stream["RetentionPeriodHours"], 49)
+        for text in ("first", "second", "third"):
+            self.call("PutRecord", StreamName=name, Data=text, PartitionKey="p")
+        iterator = self.call("GetShardIterator", StreamName=name, ShardId=stream["Shards"][0]["ShardId"],
+                             ShardIteratorType="TRIM_HORIZON")["ShardIterator"]
+        first = self.call("GetRecords", ShardIterator=iterator, Limit=1.9)
+        self.assertEqual(len(first["Records"]), 1)
+        page = self.call("GetRecords", ShardIterator=first["ShardIterator"])
+        self.assertEqual([base64.b64decode(r["Data"]) for r in page["Records"]], [b"second", b"third"])
+
     def test_records(self):
         self.call("CreateStream", StreamName="logs", ShardCount=2)
         first = self.call("PutRecord", StreamName="logs", Data="a", PartitionKey="one")

@@ -4,6 +4,25 @@ from support import Case
 
 
 class Regressions(Case):
+    def test_sdk_pass_and_typed_choices(self):
+        import json
+
+        def call(operation, **data):
+            return self.server.api("sfn", operation, data, path="/sfn")
+
+        for i, condition in enumerate([{"IsNumeric": True}, {"NumericEquals": 1}, {"IsString": False}]):
+            graph = dict(StartAt="choice", States={
+                "choice": dict(Type="Choice", Choices=[dict(Variable="$.n", Next="pass", **condition)],
+                               Default="failure"),
+                "pass": dict(Type="Pass", Result={"copied": True}, Next="done"),
+                "done": dict(Type="Succeed"), "failure": dict(Type="Fail")})
+            arn = call("CreateStateMachine", name=f"machine{i}", definition=json.dumps(graph))["stateMachineArn"]
+            self.assertEqual(json.loads(call("DescribeStateMachine", stateMachineArn=arn)["definition"]), graph)
+            started = call("StartExecution", stateMachineArn=arn, name="same-name", input='{"n":1}')
+            result = call("DescribeExecution", executionArn=started["executionArn"])
+            self.assertEqual(result["status"], "SUCCEEDED")
+            self.assertEqual(json.loads(result["output"]), {"copied": True})
+
     def test_vector_page_boundaries(self):
         self.service = "s3vectors"
         for name in ("aaa", "bbb", "ccc"):

@@ -60,6 +60,35 @@ class StepFunctions(Case):
         self.assertEqual(result["status"], "FAILED")
         self.assertEqual(json.loads(result["output"]), {"Error": "Oops", "Cause": "not allowed"})
 
+    def test_go_definition_defaults_and_choice_operators(self):
+        empty = self.call("CreateStateMachine", name="empty", definition='{"Comment":"example"}')
+        self.assertEqual(self.call("DescribeStateMachine", stateMachineArn=empty["stateMachineArn"])["definition"],
+                         {"States": None, "Comment": "example"})
+        original = {
+            "choose": dict(Type="Choice", Choices=[
+                dict(Variable="$.n", IsNumeric=True, Next="fail"),
+                dict(Variable="$.n", NumericEquals=1, Next="fail"),
+                dict(Variable="$.n", IsString=False, Next="fail"),
+                dict(Variable="$.n", Equals=1, Next="task")], Default="fail"),
+            "task": dict(Type="Task", Parameters={}, Retry=[{}], Catch=[{}], Next="done"),
+            "done": dict(Type="Succeed", End=False),
+            "fail": dict(Type="Fail", Error="wrong branch")}
+        arn = self.machine(original)
+        states = self.call("DescribeStateMachine", stateMachineArn=arn)["definition"]["States"]
+        self.assertEqual(states["task"]["Retry"], [{"ErrorEquals": None}])
+        self.assertEqual(states["task"]["Catch"], [{"ErrorEquals": None, "Next": ""}])
+        self.assertNotIn("Parameters", states["task"])
+        self.assertEqual(states["done"], {"Type": "Succeed"})
+        self.assertEqual(states["choose"]["Choices"][1], {"Variable": "$.n", "Next": "fail"})
+        self.assertEqual(self.run_machine(arn, {"n": 1})["status"], "SUCCEEDED")
+
+    def test_go_pass_state(self):
+        arn = self.machine({"pass": dict(Type="Pass", Result={"updated": True}, End=True)})
+        result = self.run_machine(arn, {"original": True})
+        self.assertEqual(json.loads(result["output"]), {"original": True})
+        arn = self.machine({"pass": dict(Type="Pass", Next="done"), "done": dict(Type="Succeed")}, "loop")
+        self.assertEqual(self.run_machine(arn, {}, "loop")["output"], "execution step limit exhausted")
+
     def test_wait_and_step_limit(self):
         arn = self.machine({"delay": dict(Type="Wait", Seconds=.35, Next="done"), "done": {"Type": "Succeed"}})
         start = time.monotonic()

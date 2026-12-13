@@ -17,7 +17,7 @@ The [matrix](tests/operations.py) requires each of the **101 operation names** b
 | S3 Vectors | 14 | `CreateVectorBucket`, `CreateVectorIndex`, `DeleteVectorBucket`, `DeleteVectorIndex`, `DeleteVectors`, `GetVectorBucket`, `GetVectorIndex`, `GetVectors`, `ListVectorBuckets`, `ListVectorIndexes`, `ListVectors`, `PutVectors`, `QueryVectors`, `SearchVectors` |
 | Lambda | 6 | `CreateFunction`, `DeleteFunction`, `GetFunction`, `DownloadCode`, `Invoke`, `ListFunctions` |
 
-The same **50 scenarios** produced **678 matched responses from each server** per build mode. This includes happy paths, errors, empty JSON requests, paging, restarts, timeouts and asynchronous work. [The differential test](tests/parity.py) starts fresh processes, checks fixture assertions and compares the response records within each test.
+The same **53 scenarios** produced **699 matched responses from each server** per build mode. This includes happy paths, errors, empty JSON requests, paging, restarts, timeouts and asynchronous work. [The differential test](tests/parity.py) starts fresh processes, checks fixture assertions and compares the response records within each test.
 
 - It compares service, operation, method, HTTP status, application headers and decoded bodies. Generated identifiers, clocks, host addresses, temporary filenames and opaque tokens are normalized. Tests use returned handles to fetch subsequent pages, read messages or finish uploads.
 - JSON object field order is immaterial. The comparison decodes embedded JSON in selected fields and rounds floating-point responses to six decimal places. XML comparison uses local element names and values, preserving repeated-element order. It ignores namespace spelling, attributes and the order between unrelated siblings.
@@ -55,7 +55,7 @@ The SDK examples in [Python](tests/sdk.py) and [Go](tests/go-sdk/sdk_test.go) us
 | DynamoDB | Primary and secondary keys, conditions, projections, updates and transactions share an in-memory store. Queries scan and order matching data. Throughput and stream settings are metadata. Capacity metering, a stream consumer API and the entire PartiQL language are outside the implementation. |
 | EventBridge | Buses, rules, event matching, JSON path input selection and templates with local SQS delivery. Schedules are stored without a background scheduler. Targets live for the process lifetime. The CLI accepts target ARNs. Outbound HTTP dispatch is available to an embedding application through its own client. |
 | Kinesis | Record writes and iterator reads with stream and shard metadata. Retention settings do not expire stored records. The resharding endpoints report the reference's informational results without repartitioning stored records. |
-| Step Functions | Synchronous interpreter with a 100-step limit. Supports Pass, Succeed, Fail, Wait and Choice. Task, Map and Parallel advance without invoking services or running branches. StopExecution updates a recorded execution. It cannot interrupt a running Wait. There is no Retry or Catch engine. |
+| Step Functions | Synchronous interpreter with a 100-step limit. Both paths support Succeed, Fail, Wait and numeric or equality Choice tests. On `/sfn/`, Pass ignores Result and Next as in Go, so a Pass without End exhausts the step limit. On `/sfn`, Pass honors Result and Next, and Choice also supports typed tests. Task, Map and Parallel advance without invoking services or running branches. StopExecution updates a recorded execution. It cannot interrupt a running Wait. There is no Retry or Catch engine. |
 | Lambda | Inline ZIP uploads, code download, DryRun, synchronous and Event invocations. Unregistered managed runtimes echo the payload. Local Linux `provided.*` execution requires trusted packages. A callback can provide another runtime. |
 | S3 Vectors | Float32 storage, exact cosine or Euclidean search, metadata filters and bounded top-K selection. Search scans stored vectors. Encryption configuration is metadata. |
 
@@ -67,22 +67,22 @@ The [embedded error catalog](src/errmap.zig) provides 108 canonical codes. Its f
 
 ## Verification
 
-The [test runner](tests/check.py) combines the following checks for each Zig build. The counts below apply to each build separately. The 678 HTTP comparisons are part of the shared scenarios.
+The [test runner](tests/check.py) combines the following checks for each Zig build. The counts below apply to each build separately. The 699 HTTP comparisons are part of the shared scenarios.
 
 | Group | Tests |
 | --- | ---: |
 | Zig unit and ownership checks | 40 |
-| Shared scenarios against Zig and Go | 50 |
+| Shared scenarios against Zig and Go | 53 |
 | Snapshot conversion | 3 |
 | HTTP smoke | 14 |
 | Input and storage safety | 4 |
-| Correctness regressions | 14 |
+| Correctness regressions | 15 |
 | Transport and listener options | 9 |
 | Generated inputs and concurrency | 6 |
 | Additional DynamoDB and SQS operations | 10 |
 | boto3 | 15 |
 | AWS SDK for Go v2 | 8 |
-| **Total per mode** | **173** |
+| **Total per mode** | **177** |
 
 Unit tests run with Zig's leak-checking allocator, inject allocation failures into store mutations and exercise cross-request data lifetimes. Eight [allocation failure tests](src/allocation_test.zig) fail each allocation in turn during a representative request to each service and check that the original state remains readable afterwards. Integration tests check rollback on snapshot failure, simultaneous transaction readers, overwrites during response transmission, hostile ZIP paths, runtime timeouts, oversized bodies and malformed requests. These checks sample many inputs. They cannot establish equivalence for every request, timing or failure mode.
 

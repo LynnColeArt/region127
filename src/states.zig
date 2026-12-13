@@ -49,11 +49,12 @@ fn create(db: *Store, a: A, v: V, io: Io) !Response {
     return json(a, .{ .stateMachineArn = arn, .creationDate = created });
 }
 
-fn choiceMatches(choice: V, input: V) bool {
+fn choiceMatches(choice: V, input: V, sdk: bool) bool {
     const path = text(choice, "Variable");
     if (path.len == 0 or choice != .object) return false;
     const actual = c.get(input, if (c.starts(path, "$.")) path[2..] else path);
-    inline for (.{ "Equals", "StringEquals", "NumericEquals", "BooleanEquals" }) |op| {
+    for ([_]S{ "Equals", "StringEquals", "NumericEquals", "BooleanEquals" }) |op| {
+        if (!sdk and !eq(op, "Equals")) continue;
         if (choice.object.get(op)) |want| return switch (want) {
             .string => actual == .string and eq(actual.string, want.string),
             .bool => actual == .bool and actual.bool == want.bool,
@@ -61,11 +62,13 @@ fn choiceMatches(choice: V, input: V) bool {
             else => false,
         };
     }
-    inline for (.{ .{ "IsString", actual == .string }, .{ "IsBoolean", actual == .bool }, .{ "IsNumeric", actual == .integer or actual == .float }, .{ "IsNull", actual == .null } }) |pair| {
+    if (!sdk and text(choice, "EqualsPath").len != 0) return false;
+    if (sdk) inline for (.{ .{ "IsString", actual == .string }, .{ "IsBoolean", actual == .bool }, .{ "IsNumeric", actual == .integer or actual == .float }, .{ "IsNull", actual == .null } }) |pair| {
         if (choice.object.get(pair[0])) |value| return value == .bool and value.bool == pair[1];
-    }
+    };
     const x = c.asFloat(actual) catch return false;
-    inline for (.{ "GreaterThan", "NumericGreaterThan", "LessThan", "NumericLessThan" }) |op| {
+    for ([_]S{ "GreaterThan", "NumericGreaterThan", "LessThan", "NumericLessThan" }) |op| {
+        if (!sdk and c.starts(op, "Numeric")) continue;
         if (choice.object.get(op)) |value| {
             const y = c.asFloat(value) catch return false;
             return if (std.mem.endsWith(u8, op, "GreaterThan")) x > y else x < y;
@@ -75,7 +78,7 @@ fn choiceMatches(choice: V, input: V) bool {
 }
 
 const Outcome = struct { status: S = "SUCCEEDED", output: S, end: ?i64 = null };
-fn execute(db: *Store, a: A, io: Io, definition: V, input: S) !Outcome {
+fn execute(db: *Store, a: A, io: Io, definition: V, input: S, sdk: bool) !Outcome {
     var current = text(definition, "StartAt");
     const states = c.get(definition, "States");
     var value = c.parse(a, input) catch c.object();
@@ -93,19 +96,19 @@ fn execute(db: *Store, a: A, io: Io, definition: V, input: S) !Outcome {
                 try db.wait(io, .fromNanoseconds(@intFromFloat(seconds * 1e9)));
             }
         }
-        if (eq(kind, "Pass")) if (c.field(state, "Result")) |result| {
+        if (sdk and eq(kind, "Pass")) if (c.field(state, "Result")) |result| {
             value = result;
         } else |_| {};
         if (eq(kind, "Succeed") or c.boolean(state, "End")) return .{ .output = try c.encode(a, value), .end = now(io) };
         if (eq(kind, "Choice")) {
             current = text(state, "Default");
             for (c.array(state, "Choices") catch &.{}) |branch| {
-                if (choiceMatches(branch, value)) {
+                if (choiceMatches(branch, value, sdk)) {
                     current = text(branch, "Next");
                     break;
                 }
             }
-        } else if (eq(kind, "Wait") or eq(kind, "Task") or eq(kind, "Parallel") or eq(kind, "Map") or eq(kind, "Pass")) {
+        } else if (eq(kind, "Wait") or eq(kind, "Task") or eq(kind, "Parallel") or eq(kind, "Map") or (sdk and eq(kind, "Pass"))) {
             current = text(state, "Next");
         }
     }
@@ -117,7 +120,7 @@ fn start(db: *Store, a: A, v: V, machine: V, io: Io, sdk: bool) !Response {
     const id = try fmt(a, arnPrefix ++ "execution:{s}:{s}", .{ if (sdk) text(machine, "name") else arn, n });
     const input = text(v, "input");
     const started = now(io);
-    const result = try execute(db, a, io, c.get(machine, "definition"), input);
+    const result = try execute(db, a, io, c.get(machine, "definition"), input, sdk);
     const entry = .{ .executionArn = id, .stateMachineArn = text(machine, "stateMachineArn"), .name = n, .status = result.status, .input = input, .output = result.output, .startDate = started, .endDate = result.end };
     try db.save(try c.join(a, &.{ "exec", if (sdk) id else n }), try c.encode(a, entry));
     return json(a, .{ .executionArn = id, .startDate = started });
@@ -202,6 +205,8 @@ pub fn handle(db: *Store, a: A, target: S, v: V, io: Io, sdk: bool) !Response {
             } else {
                 _ = machine.object.swapRemove("type");
                 try machine.object.put(a, "roleArn", c.string(""));
+                const projected = try @import("states_definition.zig").view(a, c.get(machine, "definition"));
+                try machine.object.put(a, "definition", projected);
             }
             return json(a, machine);
         },
