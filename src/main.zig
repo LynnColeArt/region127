@@ -42,7 +42,7 @@ const Service = enum {
 fn dispatch(db: *Store, a: A, io: Io, r: Request, svc: Service) !Response {
     switch (svc) {
         .lambda => return @import("lambda.zig").handle(db, a, r.method, r.path, r.body, r.header("x-amz-invocation-type")),
-        .sqs => return @import("sqs.zig").handle(db, a, io, r.path, if (r.body.len > 0) r.body else r.query),
+        .sqs => return @import("sqs.zig").handle(db, a, io, r),
         .s3 => return @import("s3.zig").handle(db, a, r.method, r.path, r.query, r.body, r.contentType(), .{ .range = r.header("range"), .copy = r.header("x-amz-copy-source"), .none = r.header("if-none-match") }),
         else => {},
     }
