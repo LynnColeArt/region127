@@ -80,7 +80,10 @@ pub fn description(self: Table, db: *Store, a: A) !V {
 }
 pub fn checkIndexes(self: Table, db: *Store, a: A, item: V) !void {
     if (!self.primary.indexed) return;
-    const desc = try self.description(db, a);
+    try validateIndexKeys(a, try self.description(db, a), item);
+}
+pub fn validateIndexKeys(a: A, desc: V, item: V) !void {
+    if (item != .object) return error.InvalidKey;
     for (kinds) |kind| {
         for (c.array(desc, kind) catch continue) |idx| {
             const keys = try Keys.read(idx, try c.array(desc, "AttributeDefinitions"));
@@ -91,7 +94,7 @@ pub fn checkIndexes(self: Table, db: *Store, a: A, item: V) !void {
     }
 }
 
-fn capacities(a: A, request: V, on_demand: bool) !V {
+pub fn capacities(a: A, request: V, on_demand: bool) !V {
     var read: usize = 0;
     var write: usize = 0;
     if (request != .null) {
@@ -118,11 +121,7 @@ fn projection(a: A, req: V) !V {
     return c.from(a, .{ .ProjectionType = t });
 }
 
-pub fn create(db: *Store, a: A, req: V, io: c.Io) !c.Response {
-    const name = try tableName(req);
-    const table_key = try c.join(a, &.{ "ddb", name });
-    if (db.get(table_key) != null) return error.TableInUse;
-    const defs = try c.array(req, "AttributeDefinitions");
+pub fn validateDefinitions(a: A, defs: []const V) !void {
     var seen = std.StringHashMap(void).init(a);
     if (defs.len > 256) return error.InvalidSchema;
     for (defs) |def| {
@@ -130,6 +129,55 @@ pub fn create(db: *Store, a: A, req: V, io: c.Io) !c.Response {
         const t = std.meta.stringToEnum(val.Kind, try c.str(def, "AttributeType")) orelse return error.InvalidSchema;
         if (!t.scalar() or (try seen.getOrPut(attr)).found_existing) return error.InvalidSchema;
     }
+}
+
+pub fn settings(a: A, desc: *V, req: V, ms: i64) !void {
+    if (req.object.get("DeletionProtectionEnabled")) |enabled| {
+        if (enabled != .bool) return error.InvalidProtection;
+        try desc.object.put(a, "DeletionProtectionEnabled", enabled);
+    }
+    const stream = req.object.get("StreamSpecification") orelse return;
+    const enabled = try c.field(stream, "StreamEnabled");
+    if (enabled != .bool) return error.InvalidStream;
+    const arn = try c.str(desc.*, "TableArn");
+    if (c.boolean(stream, "StreamEnabled")) {
+        const view = c.str(stream, "StreamViewType") catch "NEW_AND_OLD_IMAGES";
+        if (!eq(view, "NEW_AND_OLD_IMAGES") and !eq(view, "KEYS_ONLY") and !eq(view, "NEW_IMAGE") and !eq(view, "OLD_IMAGE")) return error.InvalidStream;
+        const stamp = try dates.format(a, ms, .iso_millis);
+        const label = stamp[0 .. stamp.len - 1];
+        try desc.object.put(a, "StreamSpecification", try c.from(a, .{ .StreamEnabled = true, .StreamViewType = view }));
+        try desc.object.put(a, "LatestStreamLabel", c.string(label));
+        try desc.object.put(a, "LatestStreamArn", c.string(try c.join(a, &.{ arn, "stream", label })));
+    } else {
+        _ = desc.object.swapRemove("LatestStreamLabel");
+        _ = desc.object.swapRemove("LatestStreamArn");
+        _ = desc.object.swapRemove("StreamSpecification");
+    }
+}
+
+pub fn indexDescription(a: A, spec: V, defs: []const V, desc: V, global: bool) !V {
+    const label = try c.nameOf(spec, "IndexName");
+    const arn = try c.str(desc, "TableArn");
+    const on_demand = eq(c.text(c.get(desc, "BillingModeSummary"), "BillingMode"), "PAY_PER_REQUEST");
+    const throughput = try c.field(desc, "ProvisionedThroughput");
+    _ = try Keys.read(spec, defs);
+    var d = try c.from(a, .{ .IndexName = label, .IndexArn = try c.join(a, &.{ arn, "index", label }), .KeySchema = try c.array(spec, "KeySchema"), .Projection = try projection(a, spec) });
+    if (global) {
+        try d.object.put(a, "IndexStatus", c.string("ACTIVE"));
+        if (!on_demand) try d.object.put(a, "ProvisionedThroughput", if (spec.object.get("ProvisionedThroughput")) |v| try capacities(a, v, false) else throughput);
+    } else {
+        try d.object.put(a, "ItemCount", .{ .integer = 0 });
+        try d.object.put(a, "IndexSizeBytes", .{ .integer = 0 });
+    }
+    return d;
+}
+
+pub fn create(db: *Store, a: A, req: V, io: c.Io) !c.Response {
+    const name = try tableName(req);
+    const table_key = try c.join(a, &.{ "ddb", name });
+    if (db.get(table_key) != null) return error.TableInUse;
+    const defs = try c.array(req, "AttributeDefinitions");
+    try validateDefinitions(a, defs);
     var primary = try Keys.read(req, defs);
     const billing = c.str(req, "BillingMode") catch "PROVISIONED";
     const on_demand = eq(billing, "PAY_PER_REQUEST");
@@ -149,16 +197,7 @@ pub fn create(db: *Store, a: A, req: V, io: c.Io) !c.Response {
         .ProvisionedThroughput = throughput,
     });
     if (on_demand) try desc.object.put(a, "BillingModeSummary", try c.from(a, .{ .BillingMode = billing }));
-    const stream = c.get(req, "StreamSpecification");
-    if (c.boolean(stream, "StreamEnabled")) {
-        const view = c.str(stream, "StreamViewType") catch "NEW_AND_OLD_IMAGES";
-        if (!eq(view, "NEW_AND_OLD_IMAGES") and !eq(view, "KEYS_ONLY") and !eq(view, "NEW_IMAGE") and !eq(view, "OLD_IMAGE")) return error.InvalidStream;
-        const stamp = try dates.format(a, ms, .iso_millis);
-        const label = stamp[0 .. stamp.len - 1];
-        try desc.object.put(a, "StreamSpecification", try c.from(a, .{ .StreamEnabled = true, .StreamViewType = view }));
-        try desc.object.put(a, "LatestStreamLabel", c.string(label));
-        try desc.object.put(a, "LatestStreamArn", c.string(try c.join(a, &.{ arn, "stream", label })));
-    }
+    try settings(a, &desc, req, ms);
     var indexes = std.StringHashMap(void).init(a);
     for (kinds, 0..) |kind, i| {
         if (!req.object.contains(kind)) continue;
@@ -168,15 +207,7 @@ pub fn create(db: *Store, a: A, req: V, io: c.Io) !c.Response {
         for (specs) |spec| {
             const label = try c.str(spec, "IndexName");
             if ((try indexes.getOrPut(label)).found_existing) return error.InvalidSchema;
-            _ = try Keys.read(spec, defs);
-            var d = try c.from(a, .{ .IndexName = label, .IndexArn = try c.join(a, &.{ arn, "index", label }), .KeySchema = try c.array(spec, "KeySchema"), .Projection = try projection(a, spec) });
-            if (i == 0) {
-                try d.object.put(a, "IndexStatus", c.string("ACTIVE"));
-                if (!on_demand) try d.object.put(a, "ProvisionedThroughput", if (spec.object.get("ProvisionedThroughput")) |v| try capacities(a, v, false) else throughput);
-            } else {
-                try d.object.put(a, "ItemCount", .{ .integer = 0 });
-                try d.object.put(a, "IndexSizeBytes", .{ .integer = 0 });
-            }
+            const d = try indexDescription(a, spec, defs, desc, i == 0);
             try list.array.append(d);
         }
         if (list.array.items.len != 0) {

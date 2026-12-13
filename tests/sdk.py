@@ -44,6 +44,28 @@ class SDK(Case):
         with self.assertRaises(db.exceptions.ConditionalCheckFailedException):
             db.put_item(**table, Item=key, ConditionExpression="attribute_not_exists(pk)")
 
+    def test_dynamo_admin(self):
+        db = self.client("dynamodb")
+        table = {"TableName": "inventory"}
+        desc = db.create_table(**table, KeySchema=[dict(AttributeName="pk", KeyType="HASH")],
+                               AttributeDefinitions=[dict(AttributeName="pk", AttributeType="S")],
+                               BillingMode="PAY_PER_REQUEST", Tags=[{"Key": "stage", "Value": "local"}])
+        arn = desc["TableDescription"]["TableArn"]
+        self.assertEqual(db.list_tags_of_resource(ResourceArn=arn)["Tags"][0]["Value"], "local")
+        db.untag_resource(ResourceArn=arn, TagKeys=["stage"])
+        db.tag_resource(ResourceArn=arn, Tags=[dict(Key="foo", Value="bar")])
+        self.assertEqual(db.list_tags_of_resource(ResourceArn=arn)["Tags"], [dict(Key="foo", Value="bar")])
+        keys = [{"pk": {"S": str(n)}} for n in range(3)]
+        batch = [{"PutRequest": {"Item": key}} for key in keys]
+        self.assertEqual(db.batch_write_item(RequestItems={"inventory": batch})["UnprocessedItems"], {})
+        got = db.batch_get_item(RequestItems={"inventory": {"Keys": keys}})
+        self.assertEqual(got["Responses"]["inventory"], keys)
+        self.assertEqual(db.scan(**table, Select="COUNT")["Count"], 3)
+        db.update_table(**table, StreamSpecification={"StreamEnabled": True, "StreamViewType": "KEYS_ONLY"})
+        self.assertTrue(db.describe_table(**table)["Table"]["StreamSpecification"]["StreamEnabled"])
+        self.assertEqual(db.list_tables()["TableNames"], ["inventory"])
+        db.delete_table(**table)
+
     def test_sqs(self):
         sqs = self.client("sqs")
         url = sqs.create_queue(QueueName="jobs")["QueueUrl"]

@@ -229,6 +229,7 @@ fn tableOp(db: *Store, a: A, req: V, remove: bool) !Response {
     const items = try db.keys(a, try c.join(a, &.{ "item", table.name, "" }));
     try desc.object.put(a, "ItemCount", .{ .integer = @intCast(items.len) });
     if (!remove) return c.json(a, .{ .Table = desc });
+    if (c.boolean(desc, "DeletionProtectionEnabled")) return error.DeletionProtectionEnabled;
     try tags.drop(db, a, table.name, null);
     for (items) |item| try db.remove(item);
     try db.remove(try c.join(a, &.{ "schema", table.name }));
@@ -241,6 +242,7 @@ fn dispatch(db: *Store, a: A, op: S, req: V, io: c.Io) !Response {
     const capacity = c.text(req, "ReturnConsumedCapacity");
     if (capacity.len != 0 and !eq(capacity, "INDEXES") and !eq(capacity, "TOTAL") and !eq(capacity, "NONE")) return error.InvalidCapacity;
     if (eq(op, "CreateTable")) return Table.create(db, a, req, io);
+    if (eq(op, "UpdateTable")) return @import("ddb_admin.zig").update(db, a, req, io);
     if (eq(op, "ListTables")) return listTables(db, a, req);
     if (eq(op, "DescribeTable") or eq(op, "DeleteTable")) return tableOp(db, a, req, eq(op, "DeleteTable"));
     if (eq(op, "TagResource") or eq(op, "UntagResource") or eq(op, "ListTagsOfResource")) return tags.handle(db, a, op, req);

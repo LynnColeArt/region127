@@ -118,3 +118,55 @@ class TableAdministration(Case):
         self.create()
         self.assertEqual(self.call("GetItem", **spec(3)), {})
         self.assertEqual(tags(), [])
+
+    def test_index_creation_existing_items_and_rollback(self):
+        table = self.create()
+        name = dict(IndexName="by-category")
+        index = dict(**name, KeySchema=schema("category", "sk"), Projection={"ProjectionType": "KEYS_ONLY"})
+        create = dict(TableName=TABLE, AttributeDefinitions=definitions(category="S"),
+                      GlobalSecondaryIndexUpdates=[{"Create": index}])
+        self.call("PutItem", **put(1, category={"N": "3"}))
+        self.fault("UpdateTable", "ValidationException", **create)
+        self.assertNotIn("GlobalSecondaryIndexes", self.call("DescribeTable", TableName=TABLE)["Table"])
+        self.call("PutItem", **put(1, category={"S": "blue"}, extra={"S": "secret"}))
+        self.call("PutItem", **put(3))
+        desc = self.call("UpdateTable", **create)["TableDescription"]
+        self.assertEqual(desc["ItemCount"], 2)
+        arn = desc["GlobalSecondaryIndexes"][0]["IndexArn"]
+        self.assertEqual(arn, table["TableArn"] + "/index/by-category")
+        tag = [{"Key": "private", "Value": "yes"}]
+        self.call("TagResource", ResourceArn=arn, Tags=tag)
+        self.assertEqual(self.call("ListTagsOfResource", ResourceArn=table["TableArn"])["Tags"], [])
+        self.server.stop()
+        self.server.start()
+        query = dict(TableName=TABLE, **name, KeyConditionExpression="category = :x",
+                     ExpressionAttributeValues={":x": {"S": "blue"}})
+        self.assertEqual(self.call("Query", **query)["Items"], [dict(key(1), category={"S": "blue"})])
+        self.fault("PutItem", "ValidationException", **put(4, category={"N": "33"}))
+        delete = {"Delete": name}
+        self.fault("UpdateTable", "ValidationException", TableName=TABLE, GlobalSecondaryIndexUpdates=[
+            delete, {"Delete": {"IndexName": "missing"}}])
+        self.assertEqual(self.call("ListTagsOfResource", ResourceArn=arn)["Tags"], tag)
+        capacity = {"ReadCapacityUnits": 7, "WriteCapacityUnits": 2}
+        changed = self.call("UpdateTable", TableName=TABLE, GlobalSecondaryIndexUpdates=[
+            {"Update": dict(**name, ProvisionedThroughput=capacity)}])["TableDescription"]
+        self.assertEqual(changed["GlobalSecondaryIndexes"][0]["ProvisionedThroughput"]["ReadCapacityUnits"], 7)
+        self.call("UpdateTable", TableName=TABLE, GlobalSecondaryIndexUpdates=[delete])
+        self.fault("Query", "ValidationException", **query)
+        self.call("UpdateTable", **create)
+        self.assertEqual(self.call("ListTagsOfResource", ResourceArn=arn)["Tags"], [])
+
+    def test_table_capacity_streams_and_protection(self):
+        self.create(BillingMode="PAY_PER_REQUEST")
+        change = dict(TableName=TABLE, BillingMode="PROVISIONED", DeletionProtectionEnabled=True,
+                      ProvisionedThroughput=dict(ReadCapacityUnits=7, WriteCapacityUnits=3),
+                      StreamSpecification=dict(StreamEnabled=True, StreamViewType="NEW_IMAGE"))
+        desc = self.call("UpdateTable", **change)["TableDescription"]
+        self.assertTrue(desc["LatestStreamArn"].startswith(desc["TableArn"] + "/stream/"))
+        self.assertEqual(desc["ProvisionedThroughput"]["WriteCapacityUnits"], 3)
+        self.fault("DeleteTable", "ValidationException", TableName=TABLE)
+        self.fault("UpdateTable", "ValidationException", TableName=TABLE, KeySchema=schema("new", "sk"))
+        desc = self.call("UpdateTable", TableName=TABLE, DeletionProtectionEnabled=False,
+                         StreamSpecification=dict(StreamEnabled=False))["TableDescription"]
+        self.assertNotIn("LatestStreamArn", desc)
+        self.call("DeleteTable", TableName=TABLE)
