@@ -9,12 +9,12 @@ const V = c.V;
 const S = c.S;
 const eq = c.eq;
 
-const Index = struct {
+pub const Index = struct {
     keys: Table.Keys,
     global: bool = false,
     projection: V = .null,
 
-    fn resolve(db: *c.Store, a: A, table: Table, req: V) !Index {
+    pub fn resolve(db: *c.Store, a: A, table: Table, req: V) !Index {
         if (!req.object.contains("IndexName")) return .{ .keys = table.primary };
         const name = try c.str(req, "IndexName");
         const desc = try table.description(db, a);

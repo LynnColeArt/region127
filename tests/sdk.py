@@ -66,6 +66,21 @@ class SDK(Case):
         self.assertEqual(db.list_tables()["TableNames"], ["inventory"])
         db.delete_table(**table)
 
+    def test_statements(self):
+        db = self.client("dynamodb")
+        db.create_table(TableName="inventory", KeySchema=[dict(AttributeName="pk", KeyType="HASH")],
+                        AttributeDefinitions=[dict(AttributeName="pk", AttributeType="S")], BillingMode="PAY_PER_REQUEST")
+        request = dict(Statement='INSERT INTO "inventory" VALUE {\'pk\': ?, \'qty\': 2}', Parameters=[{"S": "sku"}])
+        db.execute_statement(**request)
+        with self.assertRaises(db.exceptions.DuplicateItemException):
+            db.execute_statement(**request)
+        result = db.execute_statement(Statement='UPDATE inventory SET qty=qty+1 WHERE pk=? RETURNING ALL NEW *',
+                                      Parameters=[{"S": "sku"}])
+        self.assertEqual(result["Items"][0]["qty"], {"N": "3"})
+        self.assertEqual(db.execute_statement(Statement="SELECT qty FROM inventory")["Items"], [{"qty": {"N": "3"}}])
+        db.execute_statement(Statement="DELETE FROM inventory WHERE pk='sku'")
+        self.assertEqual(db.execute_statement(Statement="SELECT * FROM inventory")["Items"], [])
+
     def test_sqs(self):
         sqs = self.client("sqs")
         url = sqs.create_queue(QueueName="jobs")["QueueUrl"]

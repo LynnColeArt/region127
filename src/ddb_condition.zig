@@ -277,3 +277,23 @@ test "precedence, range checks and nested condition functions" {
     try req.object.put(a, "ConditionExpression", c.string("NOT " ** 33 ++ "count=:k"));
     try std.testing.expectError(error.InvalidExpression, read(a, req, "ConditionExpression", "Expected"));
 }
+
+/// A PartiQL mutation must prove that a single primary key is addressed.
+/// Only conjunctive equality checks can supply a key. Other predicates
+/// still run as a condition on the item before changing it.
+pub fn exactKey(self: Condition, a: A, names: [2]S) !V {
+    var key = c.object();
+    for (self.program.items) |inst| switch (inst) {
+        .both => {},
+        .check => |check| {
+            if (!check.lhs.isKey(names)) continue;
+            if (check.lhs.size or check.lhs.path.len != 1 or check.op != .EQ or check.rhs[0].value == .null) return error.InvalidKey;
+            const name = check.lhs.path[0].name;
+            if (key.object.contains(name)) return error.InvalidKey;
+            try key.object.put(a, name, check.rhs[0].value);
+        },
+        else => return error.InvalidKey,
+    };
+    for (names) |name| if (name.len > 0 and !key.object.contains(name)) return error.InvalidKey;
+    return key;
+}

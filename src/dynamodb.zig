@@ -238,9 +238,52 @@ fn tableOp(db: *Store, a: A, req: V, remove: bool) !Response {
     return c.json(a, .{ .TableDescription = desc });
 }
 
+fn execute(db: *Store, a: A, payload: V) !Response {
+    const statement = @import("ddb_statement.zig");
+    const plan = try statement.compile(db, a, payload);
+    const req = plan.request;
+    if (plan.op == .select) {
+        if (plan.order) |field| {
+            const index = try query.Index.resolve(db, a, plan.table, req);
+            const filter = try Condition.read(a, req, "FilterExpression", "ScanFilter");
+            if (eq(field, index.keys.names[1])) {
+                // Sorting by range is defined within one hash partition.
+                _ = try filter.exactKey(a, .{ index.keys.names[0], "" });
+            } else if (!eq(field, index.keys.names[0])) return error.InvalidOrder;
+        }
+        const response = try query.run(db, a, plan.table, req, true);
+        const page = try c.parse(a, response.body);
+        const key = c.get(page, "LastEvaluatedKey");
+        const token = if (key != .null) try c.base64(a, try c.encode(a, .{ .statement = plan.fingerprint, .key = key })) else null;
+        return c.toJson(a, .{ .Items = page.object.get("Items") orelse val.list(a), .NextToken = token, .LastEvaluatedKey = if (key != .null) key else @as(?V, null) });
+    }
+    const op: Write = switch (plan.op) {
+        .insert => .Put,
+        .update => .Update,
+        .delete => .Delete,
+        .select => unreachable,
+    };
+    const response = try writeItem(db, a, op, req);
+    if (response.status != .ok) {
+        if (op != .Put) return response;
+        var err = try c.parse(a, response.body);
+        if (err != .object) return error.InvalidStatement;
+        try err.object.put(a, "__type", c.string(prefix ++ "DuplicateItemException"));
+        try err.object.put(a, "message", c.string("An item with the same key already exists"));
+        return .{ .status = response.status, .body = try c.encode(a, err), .mime = response.mime };
+    }
+    if (eq(plan.returning, "NONE")) return c.empty();
+    const result = try c.parse(a, response.body);
+    const attrs = c.get(result, "Attributes");
+    var items = val.list(a);
+    if (attrs != .null) try items.array.append(attrs);
+    return c.json(a, .{ .Items = items });
+}
+
 fn dispatch(db: *Store, a: A, op: S, req: V, io: c.Io) !Response {
     const capacity = c.text(req, "ReturnConsumedCapacity");
     if (capacity.len != 0 and !eq(capacity, "INDEXES") and !eq(capacity, "TOTAL") and !eq(capacity, "NONE")) return error.InvalidCapacity;
+    if (eq(op, "ExecuteStatement")) return execute(db, a, req);
     if (eq(op, "CreateTable")) return Table.create(db, a, req, io);
     if (eq(op, "UpdateTable")) return @import("ddb_admin.zig").update(db, a, req, io);
     if (eq(op, "ListTables")) return listTables(db, a, req);

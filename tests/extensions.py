@@ -170,3 +170,51 @@ class TableAdministration(Case):
                          StreamSpecification=dict(StreamEnabled=False))["TableDescription"]
         self.assertNotIn("LatestStreamArn", desc)
         self.call("DeleteTable", TableName=TABLE)
+
+
+class Statements(Case):
+    service = "ddb"
+
+    def setUp(self):
+        super().setUp()
+        self.call("CreateTable", TableName=TABLE, KeySchema=schema("pk", "sk"),
+                  AttributeDefinitions=definitions(pk="S", sk="N"))
+
+    def execute(self, statement, *parameters, **kwargs):
+        return self.call("ExecuteStatement", Statement=statement, Parameters=list(parameters), **kwargs)
+
+    def test_roundtrip(self):
+        insert = """INSERT INTO "records" VALUE {'pk': ?, 'sk': 1, 'title': 'it''s', 'count': 0,
+                    'active': True, 'details': {'items': [-2, null]}}"""
+        pk = {"S": "a' OR 1=1 ; ? WHERE"}
+        self.execute(insert, pk)
+        self.fault("ExecuteStatement", "DuplicateItemException", Statement=insert, Parameters=[pk])
+        rows = self.execute('select title, "count", details.items[0] from records WHERE pk=? AND active=true;', pk)
+        self.assertEqual(rows["Items"], [dict(title={"S": "it's"}, count={"N": "0"},
+                                              details={"M": {"items": {"L": [{"N": "-2"}]}}})])
+        updated = self.execute('UPDATE "records" SET "count" = "count" + ?, title = ? '
+                               'WHERE pk = ? AND sk=1 RETURNING MODIFIED NEW *',
+                               {"N": "0.1"}, {"S": "all done"}, pk)
+        self.assertEqual(updated["Items"], [dict(count={"N": "0.1"}, title={"S": "all done"})])
+        delete = 'DELETE FROM records WHERE sk = 1 AND pk = ? AND "count" = ? RETURNING ALL OLD *'
+        self.fault("ExecuteStatement", "ConditionalCheckFailedException", Statement=delete, Parameters=[pk, {"N": "1"}])
+        self.assertEqual(self.execute(delete, pk, {"N": "0.1"})["Items"][0]["title"], {"S": "all done"})
+        self.assertEqual(self.execute("select * from records")["Items"], [])
+
+    def test_paging_and_bounds(self):
+        for i in (2, 3, 11):
+            self.execute("INSERT INTO records VALUE ?", {"M": key(i)})
+        query = "SELECT sk FROM records WHERE pk='p' ORDER BY sk DESC"
+        page = self.execute(query, Limit=1)
+        self.assertEqual(page["Items"], [{"sk": {"N": "11"}}])
+        rest = self.execute(query, NextToken=page["NextToken"])
+        self.assertEqual(rest["Items"], [{"sk": {"N": "3"}}, {"sk": {"N": "2"}}])
+        self.assertNotIn("NextToken", rest)
+        self.fault("ExecuteStatement", "ValidationException", Statement="select * from records", NextToken=page["NextToken"])
+        for sql in ("UPDATE records SET x='oops'", "DELETE FROM records WHERE pk='p'",
+                    "DELETE FROM records WHERE sk=2 AND pk='p' OR sk=3", "SELECT * FROM records; DELETE FROM records",
+                    "SELECT count FROM records", "SELECT * FROM records WHERE pk=?", "SELECT * FROM records ORDER BY sk",
+                    "SELECT * FROM records WHERE pk='oops", "INSERT INTO records VALUE {'x':" + "[" * 90 + "1" + "]" * 90 + "}"):
+            with self.subTest(sql=sql):
+                self.fault("ExecuteStatement", "ValidationException", Statement=sql)
+        self.assertEqual(len(self.execute("select * from records")["Items"]), 3)
