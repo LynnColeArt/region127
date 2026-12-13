@@ -104,6 +104,29 @@ class Robustness(unittest.TestCase):
                                                 ConditionExpression="attribute_not_exists(id)"), status=400)
             self.assertEqual(s.api("ddb", "GetItem", dict(TableName="users", Key=KEY))["Item"], KEY)
 
+    def test_concurrent_transaction_snapshots(self):
+        with Server() as s:
+            s.api("ddb", "CreateTable", TABLE)
+            keys = [{"id": {"S": name}} for name in ("left", "right")]
+
+            def write(n):
+                puts = [dict(Put=dict(TableName="users", Item=dict(k, generation={"N": str(n)}))) for k in keys]
+                s.api("ddb", "TransactWriteItems", {"TransactItems": puts})
+
+            def work(seed):
+                reads = [dict(Get=dict(TableName="users", Key=k)) for k in keys]
+                for n in range(30):
+                    if seed % 4:
+                        results = s.api("ddb", "TransactGetItems", {"TransactItems": reads}, path="/ddb")["Responses"]
+                        self.assertEqual(results[0]["Item"]["generation"], results[1]["Item"]["generation"])
+                    else:
+                        write(seed * 100 + n)
+
+            write(0)
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                list(pool.map(work, range(8)))
+            s.check()
+
     def test_response_bytes_survive_overwrite(self):
         with Server() as s:
             s.request("PUT", "/samples")

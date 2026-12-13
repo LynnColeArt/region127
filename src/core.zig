@@ -61,7 +61,10 @@ pub const Entry = struct {
 pub const Store = struct {
     // Map keys and values own their allocations. Only access them under mutex.
     // Responses must copy retained bytes into the request arena before unlocking.
-    mutex: Io.Mutex = .init,
+    mutex: Io.RwLock = .init,
+    // Once published, only exclusive requests may mutate the store.
+    // Initialization and snapshot restore run before publication.
+    live: bool = false,
     queue_epoch: std.atomic.Value(u32) = .init(0),
     port: u16 = 9000,
     credentials: ?@import("signing.zig").Credentials = null,
@@ -129,7 +132,11 @@ pub const Store = struct {
         self.retained = log.retained;
         self.dirty = log.dirty;
     }
+    fn requireWriter(self: *Store) !void {
+        if (self.live and self.journal == null) return error.ReadOnly;
+    }
     fn reserveChange(self: *Store) !void {
+        try self.requireWriter();
         if (self.journal) |*log| try log.changes.ensureUnusedCapacity(log.arena, 1);
     }
 
@@ -398,6 +405,7 @@ pub fn empty() Response {
     return .{ .body = "{}", .mime = "application/x-amz-json-1.0" };
 }
 pub fn next(db: *Store, a: A) !S {
+    try db.requireWriter();
     db.id = try std.math.add(u64, db.id, 1);
     return fmt(a, "{d:0>20}", .{db.id});
 }
@@ -577,4 +585,16 @@ test "overwriting an entry accepts a key borrowed from its displaced data" {
     try db.save(key, "new");
     try std.testing.expect(db.dirty);
     try std.testing.expectEqualStrings("new", db.get("ddb/one").?);
+}
+
+test "shared readers cannot modify live entries or counters" {
+    var db = Store{};
+    defer db.deinit();
+    try db.save("data", "stable");
+    db.live = true;
+    try std.testing.expectError(error.ReadOnly, db.save("data", "changed"));
+    try std.testing.expectError(error.ReadOnly, db.remove("data"));
+    try std.testing.expectError(error.ReadOnly, next(&db, std.testing.allocator));
+    try std.testing.expectEqualStrings("stable", db.get("data").?);
+    try std.testing.expectEqual(0, db.id);
 }

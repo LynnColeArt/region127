@@ -51,15 +51,36 @@ const Service = enum {
     }
 };
 
-fn dispatch(db: *Store, a: A, io: Io, r: Request, svc: Service) !Response {
+fn operation(r: Request, svc: Service) S {
+    const target = r.header("x-amz-target");
+    const op = c.suffix(c.suffix(target, '.'), '#');
+    if (svc == .s3vectors and op.len == 0) return c.suffix(std.mem.trimEnd(u8, r.path, "/"), '/');
+    return op;
+}
+
+// Readers may borrow map entries concurrently. The same resolved operation
+// is used for locking and dispatch. New operations default to exclusive.
+fn readOnly(svc: Service, method: std.http.Method, op: S) bool {
+    const readers: []const S = switch (svc) {
+        .s3, .lambda => return method == .GET or method == .HEAD,
+        .sqs => return false, // ReceiveMessage also mutates visibility and receipts.
+        .ddb => &.{ "GetItem", "Query", "Scan", "ListTables", "DescribeTable", "ListTagsOfResource", "BatchGetItem", "TransactGetItems" },
+        .eventbridge => &.{ "TestEventPattern", "DescribeEventBus", "DescribeRule", "ListEventBuses", "ListRules", "ListTargetsByRule" },
+        .sfn => &.{ "ListExecutions", "ListStateMachines", "DescribeStateMachine", "DescribeExecution" },
+        .kinesis => &.{ "ListStreams", "DescribeStream", "DescribeStreamSummary", "GetRecords", "GetShardIterator", "ListShards" },
+        .s3vectors => &.{ "GetVectorBucket", "GetVectorIndex", "GetIndex", "GetVectors", "ListVectorBuckets", "ListVectorIndexes", "ListIndexes", "ListVectors", "QueryVectors", "SearchVectors" },
+    };
+    for (readers) |name| if (eq(name, op)) return true;
+    return false;
+}
+
+fn dispatch(db: *Store, a: A, io: Io, r: Request, svc: Service, op: S) !Response {
     switch (svc) {
         .lambda => return @import("lambda.zig").handle(db, a, io, r),
         .sqs => return @import("sqs.zig").handle(db, a, io, r),
         .s3 => return @import("s3.zig").handle(db, a, io, r),
         else => {},
     }
-    const target = r.header("x-amz-target");
-    const op = c.suffix(c.suffix(target, '.'), '#');
     const body = std.mem.trim(u8, r.body, " \t\r\n");
     const v = if (body.len == 0) c.object() else try parse(a, body);
     if (v != .object) return error.Invalid;
@@ -68,7 +89,7 @@ fn dispatch(db: *Store, a: A, io: Io, r: Request, svc: Service) !Response {
         .eventbridge => return @import("events.zig").handle(db, a, op, v, io, r),
         .kinesis => return @import("kinesis.zig").handle(db, a, op, v, io, !starts(r.path, "kinesis/")),
         .sfn => return @import("states.zig").handle(db, a, op, v, io, !starts(r.path, "sfn/")),
-        .s3vectors => return @import("vectors.zig").handle(db, a, if (op.len > 0) op else c.suffix(std.mem.trimEnd(u8, r.path, "/"), '/'), v, io),
+        .s3vectors => return @import("vectors.zig").handle(db, a, op, v, io),
         else => unreachable,
     }
 }
@@ -90,12 +111,14 @@ pub fn route(r: Request, db: *Store, a: A, io: Io) !Response {
             return result;
         };
     }
-    try db.mutex.lock(io);
-    defer db.mutex.unlock(io);
-    db.begin(a);
+    const op = operation(r, svc);
+    const shared = readOnly(svc, r.method, op);
+    if (shared) try db.mutex.lockShared(io) else try db.mutex.lock(io);
+    defer if (shared) db.mutex.unlockShared(io) else db.mutex.unlock(io);
+    if (!shared) db.begin(a);
     var commit = false;
-    defer db.finish(commit);
-    var response = dispatch(db, a, io, r, svc) catch |err| switch (err) {
+    defer if (!shared) db.finish(commit);
+    var response = dispatch(db, a, io, r, svc, op) catch |err| switch (err) {
         error.OutOfMemory, error.StoreFull, error.Canceled => return err,
         else => switch (svc) {
             .s3, .sqs => try failure(a, .bad_request, "InvalidRequest"),
@@ -108,7 +131,6 @@ pub fn route(r: Request, db: *Store, a: A, io: Io) !Response {
         },
     };
     if (svc == .ddb) {
-        const op = c.suffix(c.suffix(r.header("x-amz-target"), '.'), '#');
         if (!starts(r.path, "ddb/") or eq(op, "TransactWriteItems")) {
             try response.add(a, "x-amzn-RequestId", try c.uuid(a, io));
         } else if (eq(op, "TransactGetItems") and response.status == .bad_request) {
@@ -120,7 +142,7 @@ pub fn route(r: Request, db: *Store, a: A, io: Io) !Response {
         response.mime = if (svc == .kinesis) c.json11 else "application/json";
         try response.add(a, "x-amzn-RequestId", try c.uuid(a, io));
     }
-    if (@intFromEnum(response.status) < 400) {
+    if (!shared and @intFromEnum(response.status) < 400) {
         db.flush(io) catch |err| {
             std.log.err("snapshot failed: {s}", .{@errorName(err)});
             return failure(a, .internal_server_error, "SnapshotFailed");

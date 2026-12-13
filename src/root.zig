@@ -54,6 +54,7 @@ pub const Emulator = struct {
             self.store.snapshot = try c.join(a, &.{ dir, "flocizig-v1.json" });
             try self.store.restore(io);
         }
+        self.store.live = true;
         return self;
     }
 

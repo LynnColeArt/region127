@@ -52,9 +52,13 @@ pub const Dispatcher = struct {
         std.mem.sort(Attribute, sorted, {}, Attribute.less);
         try db.mutex.lock(io);
         defer db.mutex.unlock(io);
+        db.begin(a);
+        var commit = false;
+        defer db.finish(commit);
         const data = db.get(try c.join(a, &.{ "queue", name })) orelse return error.NoSuchQueue;
         const queue = try std.json.parseFromSliceLeaky(input.Queue, a, data, .{});
         _ = try @import("sqs.zig").enqueue(db, a, io, name, body, sorted, queue.delay);
+        commit = true;
     }
 
     fn post(self: Dispatcher, endpoint: S, mime: S, body: S, headers: []const std.http.Header) !void {

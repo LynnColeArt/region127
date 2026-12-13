@@ -61,7 +61,7 @@ fn serve(io: Io, db: *Store, stream: Io.net.Stream, entry: *Pool.Entry, timeout_
     var wr = stream.writer(io, &output);
     var server = std.http.Server.init(&rd.interface, &wr.interface);
     // Bound arena growth from decoded JSON, listings, and transformed data.
-    // A connection has a single worker and reuses at most 64 KiB of its arena.
+    // A connection has a single worker and reuses at most 256 KiB of its arena.
     var backing: std.heap.DebugAllocator(.{
         .enable_memory_limit = true,
         .thread_safe = false,
@@ -74,7 +74,7 @@ fn serve(io: Io, db: *Store, stream: Io.net.Stream, entry: *Pool.Entry, timeout_
     defer arena.deinit();
     const a = arena.allocator();
     while (true) {
-        defer _ = arena.reset(.{ .retain_with_limit = 65536 });
+        defer _ = arena.reset(.{ .retain_with_limit = 256 * 1024 });
         entry.arm(io, timeout_ms);
         var req = receive(&server, a) catch |err| switch (err) {
             error.HttpConnectionClosing, error.ReadFailed, error.OutOfMemory => return err,
