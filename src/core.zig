@@ -155,7 +155,7 @@ pub const Store = struct {
         try io.sleep(duration, .awake);
     }
     pub fn persistent(k: S) bool {
-        return starts(k, "ddb/") or starts(k, "schema/") or starts(k, "item/") or starts(k, "bus/") or starts(k, "rule/");
+        return starts(k, "ddb/") or starts(k, "ddb_tags/") or starts(k, "schema/") or starts(k, "item/") or starts(k, "bus/") or starts(k, "rule/");
     }
     pub fn restore(self: *Store, io: Io) !void {
         const path = self.snapshot orelse return;

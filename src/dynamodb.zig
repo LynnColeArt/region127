@@ -1,5 +1,6 @@
 const std = @import("std");
 const c = @import("core.zig");
+const tags = @import("ddb_tags.zig");
 const val = @import("ddb_value.zig");
 const paths = @import("ddb_path.zig");
 const Table = @import("ddb_table.zig");
@@ -90,6 +91,61 @@ fn writeItem(db: *Store, a: A, op: Write, req: V) !Response {
     return c.empty();
 }
 
+fn batch(db: *Store, a: A, req: V, read: bool) !Response {
+    const requests = try c.field(req, "RequestItems");
+    if (requests != .object or requests.object.count() == 0) return error.InvalidBatch;
+    const max: usize = if (read) 100 else 25;
+    var seen = std.StringHashMap(void).init(a);
+    var responses = c.object();
+    var pending = c.object();
+    var total: usize = 0;
+    var it = requests.object.iterator();
+    while (it.next()) |entry| {
+        const name = entry.key_ptr.*;
+        if (name.len < 3 or name.len > 255 or std.mem.findScalar(u8, name, '/') != null) return error.InvalidTable;
+        const table = try Table.load(db, a, name);
+        const spec = entry.value_ptr.*;
+        const items = if (read) try c.array(spec, "Keys") else if (spec == .array) spec.array.items else return error.InvalidBatch;
+        if (items.len == 0 or items.len > max - seen.count()) return error.InvalidBatch;
+        const projection = if (read) try paths.Projection.read(a, spec) else paths.Projection{};
+        var found = val.list(a);
+        var rest = val.list(a);
+        for (items) |item| {
+            if (read) {
+                const id = try table.id(a, item, true);
+                if ((try seen.getOrPut(id)).found_existing) return error.DuplicateItem;
+                const raw = db.get(id) orelse continue;
+                if (total + raw.len > 16 * 1024 * 1024) {
+                    try rest.array.append(item);
+                    continue;
+                }
+                total += raw.len;
+                try found.array.append(try projection.project(a, try c.parse(a, raw)));
+            } else {
+                if (item != .object or item.object.count() != 1) return error.InvalidBatch;
+                const action = item.object.keys()[0];
+                const put = eq(action, "PutRequest");
+                if (!put and !eq(action, "DeleteRequest")) return error.InvalidBatch;
+                const data = item.object.values()[0];
+                if (data != .object or data.object.count() != 1) return error.InvalidBatch;
+                const value = try c.field(data, if (put) "Item" else "Key");
+                const id = try table.id(a, value, !put);
+                if ((try seen.getOrPut(id)).found_existing) return error.DuplicateItem;
+                _ = try write(db, a, .{ .table = table, .id = id, .value = value }, if (put) .Put else .Delete, data);
+            }
+        }
+        if (read) {
+            try responses.object.put(a, name, found);
+            if (rest.array.items.len > 0) {
+                var retry = spec;
+                try retry.object.put(a, "Keys", rest);
+                try pending.object.put(a, name, retry);
+            }
+        }
+    }
+    return if (read) c.json(a, .{ .Responses = responses, .UnprocessedKeys = pending }) else c.json(a, .{ .UnprocessedItems = pending });
+}
+
 fn transactGet(db: *Store, a: A, req: V) !Response {
     const items = try c.array(req, "TransactItems");
     if (items.len == 0 or items.len > 100) return error.InvalidTransaction;
@@ -173,6 +229,7 @@ fn tableOp(db: *Store, a: A, req: V, remove: bool) !Response {
     const items = try db.keys(a, try c.join(a, &.{ "item", table.name, "" }));
     try desc.object.put(a, "ItemCount", .{ .integer = @intCast(items.len) });
     if (!remove) return c.json(a, .{ .Table = desc });
+    try tags.drop(db, a, table.name, null);
     for (items) |item| try db.remove(item);
     try db.remove(try c.join(a, &.{ "schema", table.name }));
     try db.remove(try c.join(a, &.{ "ddb", table.name }));
@@ -186,6 +243,8 @@ fn dispatch(db: *Store, a: A, op: S, req: V, io: c.Io) !Response {
     if (eq(op, "CreateTable")) return Table.create(db, a, req, io);
     if (eq(op, "ListTables")) return listTables(db, a, req);
     if (eq(op, "DescribeTable") or eq(op, "DeleteTable")) return tableOp(db, a, req, eq(op, "DeleteTable"));
+    if (eq(op, "TagResource") or eq(op, "UntagResource") or eq(op, "ListTagsOfResource")) return tags.handle(db, a, op, req);
+    if (eq(op, "BatchGetItem") or eq(op, "BatchWriteItem")) return batch(db, a, req, eq(op, "BatchGetItem"));
     if (eq(op, "GetItem")) return getItem(db, a, req);
     if (eq(op, "PutItem")) return writeItem(db, a, .Put, req);
     if (eq(op, "UpdateItem")) return writeItem(db, a, .Update, req);
@@ -198,6 +257,7 @@ fn dispatch(db: *Store, a: A, op: S, req: V, io: c.Io) !Response {
 pub fn handle(db: *Store, a: A, op: S, req: V, io: c.Io) !Response {
     return dispatch(db, a, op, req, io) catch |err| switch (err) {
         error.OutOfMemory, error.StoreFull => return err,
+        error.InvalidArn => c.fault(a, prefix ++ "InvalidArn", "Invalid resource ARN"),
         error.MissingTable => c.fault(a, prefix ++ "ResourceNotFoundException", "Requested resource not found"),
         error.TableInUse => c.fault(a, prefix ++ "ResourceInUseException", "Table already exists"),
         error.DuplicateItem => invalid(a, "Transaction request cannot include multiple operations on one item"),

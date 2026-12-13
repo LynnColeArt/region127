@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import time
 from support import Case
+from test_ddb import TABLE, definitions, key, put, schema, spec
 
 
 class QueueAdministration(Case):
@@ -52,3 +53,68 @@ class QueueAdministration(Case):
             self.assertFalse(future.done())
             sqs("DeleteQueue", QueueUrl=url)
             future.result(timeout=1)
+
+
+class TableAdministration(Case):
+    service = "ddb"
+
+    def create(self, name=TABLE, **extra):
+        return self.call("CreateTable", TableName=name, KeySchema=schema("pk", "sk"),
+                         AttributeDefinitions=definitions(pk="S", sk="N"), **extra)["TableDescription"]
+
+    def test_batch_keys_projection_and_validation(self):
+        self.create()
+        self.create("another")
+        item = put(2, title={"S": "green"})["Item"]
+        self.call("PutItem", **put(1))
+        response = self.call("BatchWriteItem", RequestItems={
+            TABLE: [{"DeleteRequest": {"Key": key(1)}}, {"PutRequest": {"Item": item}}],
+            "another": [{"PutRequest": {"Item": key(1)}}],
+        })
+        self.assertEqual(response, {"UnprocessedItems": {}})
+        got = self.call("BatchGetItem", RequestItems={
+            TABLE: dict(Keys=[key(1), key("2.0")], ProjectionExpression="#x", ExpressionAttributeNames={"#x": "title"}),
+            "another": dict(Keys=[key(1)]),
+        })
+        self.assertEqual(got, {"Responses": {TABLE: [{"title": item["title"]}], "another": [key(1)]},
+                               "UnprocessedKeys": {}})
+        self.fault("BatchGetItem", "ValidationException", RequestItems={TABLE: dict(Keys=[key(1), key("1.00")])})
+        self.fault("BatchGetItem", "ValidationException", RequestItems={TABLE: dict(Keys=[key(i) for i in range(101)])})
+        self.fault("BatchWriteItem", "ValidationException", RequestItems={TABLE: [
+            {"DeleteRequest": {"Key": key(2)}}, {"PutRequest": {"Item": key("2.0")}}]})
+        self.fault("BatchWriteItem", "ValidationException", RequestItems={TABLE: [
+            {"DeleteRequest": {"Key": key(i)}} for i in range(26)]})
+        self.fault("BatchWriteItem", "ResourceNotFoundException", RequestItems={
+            TABLE: [{"DeleteRequest": {"Key": key(2)}}], "absent": [{"PutRequest": {"Item": item}}]})
+        self.assertEqual(self.call("GetItem", **spec(2))["Item"], item)
+
+    def test_tables_and_tags(self):
+        original = [{"Key": "env", "Value": "one"}]
+        arn = self.create(Tags=original)["TableArn"]
+        self.create("aaa")
+        first = self.call("ListTables", Limit=1)
+        self.assertEqual(first, {"TableNames": ["aaa"], "LastEvaluatedTableName": "aaa"})
+        self.assertEqual(self.call("ListTables", ExclusiveStartTableName="aaa"), {"TableNames": [TABLE]})
+        def tags(resource=arn):
+            return self.call("ListTagsOfResource", ResourceArn=resource)["Tags"]
+        self.assertEqual(tags(), original)
+        updated = [{"Key": "env", "Value": "two"}, {"Key": "owner", "Value": ""}]
+        self.call("TagResource", ResourceArn=arn, Tags=updated[::-1])
+        self.assertEqual(tags(arn.replace("aws:dynamo", "AWS:DYNAMO")), updated)
+        self.call("UntagResource", ResourceArn=arn, TagKeys=["owner", "absent"])
+        self.server.stop()
+        self.server.start()
+        self.assertEqual(tags(), updated[:1])
+        self.fault("TagResource", "InvalidArn", ResourceArn=arn.replace("dynamodb", "s3"), Tags=original)
+        self.fault("TagResource", "ResourceNotFoundException", ResourceArn=arn + "/index/x", Tags=original)
+        for invalid in ([], original * 2, [{"Key": "AWS:bad", "Value": "bad"}],
+                        [{"Key": str(i), "Value": ""} for i in range(50)]):
+            self.fault("TagResource", "ValidationException", ResourceArn=arn, Tags=invalid)
+        self.assertEqual(tags(), updated[:1])
+        self.call("PutItem", **put(3))
+        self.assertEqual(self.call("DescribeTable", TableName=TABLE)["Table"]["ItemCount"], 1)
+        self.call("DeleteTable", TableName=TABLE)
+        self.fault("ListTagsOfResource", "ResourceNotFoundException", ResourceArn=arn)
+        self.create()
+        self.assertEqual(self.call("GetItem", **spec(3)), {})
+        self.assertEqual(tags(), [])
