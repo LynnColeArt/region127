@@ -19,6 +19,10 @@ pub const Request = struct {
         for (self.headers.items) |entry| if (std.ascii.eqlIgnoreCase(entry.name, key)) return entry.value;
         return "";
     }
+    pub fn authority(self: Request, a: A, port: u16) !S {
+        const host = self.header("host");
+        return if (host.len > 0) host else fmt(a, "127.0.0.1:{d}", .{port});
+    }
     pub fn contentType(self: Request) S {
         const value = self.header("content-type");
         return if (value.len == 0) "application/octet-stream" else value;
@@ -74,6 +78,8 @@ pub const Store = struct {
     live: bool = false,
     queue_epoch: std.atomic.Value(u32) = .init(0),
     port: u16 = 9000,
+    s3_region: S = "us-east-1",
+    sqs_region: S = "us-east-1",
     credentials: ?@import("signing.zig").Credentials = null,
     runtime_dir: ?S = null,
     active_runtimes: std.atomic.Value(u32) = .init(0),

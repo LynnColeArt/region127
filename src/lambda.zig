@@ -226,8 +226,8 @@ pub fn handle(db: *Store, a: A, io: Io, r: Request) !Response {
         return .{ .status = .no_content, .mime = "" };
     }
     const config = try c.parse(a, raw);
-    const host = r.header("host");
-    const location = try c.fmt(a, "http://{s}/" ++ base ++ "/{s}/code", .{ if (host.len > 0) host else "127.0.0.1", try c.str(config, "FunctionName") });
+    const host = try r.authority(a, db.port);
+    const location = try c.fmt(a, "http://{s}/" ++ base ++ "/{s}/code", .{ host, try c.str(config, "FunctionName") });
     const tags: ?V = if (db.get(labels)) |bytes| try c.parse(a, bytes) else null;
     var response = try c.toJson(a, .{ .Configuration = config, .Code = .{ .Location = location, .RepositoryType = "floci" }, .Tags = tags });
     response.mime = mime;

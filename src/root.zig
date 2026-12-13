@@ -15,6 +15,8 @@ pub const Result = Job.Result;
 pub const Options = struct {
     /// Used when constructing local resource URLs.
     port: u16 = 9000,
+    s3_region: S = "us-east-1",
+    sqs_region: S = "us-east-1",
     data_dir: ?S = null,
     /// Enabling host execution of uploaded Linux programs is for trusted code only.
     runtime_dir: ?S = null,
@@ -28,6 +30,12 @@ pub const Emulator = struct {
     store: c.Store,
     config: std.heap.ArenaAllocator,
 
+    fn copyRegion(a: c.A, region: S) !S {
+        if (region.len == 0 or region.len > 64) return error.InvalidRegion;
+        for (region) |b| if (!std.ascii.isAlphanumeric(b) and b != '-') return error.InvalidRegion;
+        return a.dupe(u8, region);
+    }
+
     pub fn init(io: std.Io, options: Options) !Emulator {
         var self = Emulator{
             .io = io,
@@ -36,6 +44,8 @@ pub const Emulator = struct {
         };
         errdefer self.deinit();
         const a = self.config.allocator();
+        self.store.s3_region = try copyRegion(a, options.s3_region);
+        self.store.sqs_region = try copyRegion(a, options.sqs_region);
         if (options.runtime_dir) |path| {
             if (@import("builtin").os.tag != .linux) return error.UnsupportedPlatform;
             if (!std.fs.path.isAbsolute(path)) return error.InvalidTempDir;
@@ -160,7 +170,7 @@ test "all services own their state after the caller frees each request" {
         .{ .path = "ddb/", .target = "DynamoDB_20120810.PutItem", .body =
         \\{"TableName":"books","Item":{"id":{"S":"test"},"title":{"S":"Huckleberry Finn"}}}
         },
-        .{ .path = "sqs/", .body = "Action=CreateQueue&QueueName=owned" },
+        .{ .path = "sqs/", .body = "Action=CreateQueue&QueueName=owned", .contains = "http://127.0.0.1:9000/000000000000/owned" },
         .{ .path = "sqs/owned", .body = "Action=SendMessage&MessageBody=queued" },
         .{ .path = "s3vectors/", .target = "S3Vectors.CreateVectorBucket", .body =
         \\{"vectorBucketName":"sample-bucket"}
@@ -186,6 +196,7 @@ test "all services own their state after the caller frees each request" {
         .{ .path = "2015-03-31/functions", .body =
         \\{"FunctionName":"hello","Runtime":"floci/echo","Code":{"ZipFile":"UEsFBgAAAAAAAAAAAAAAAAAAAAAAAA=="}}
         },
+        .{ .method = .GET, .path = "2015-03-31/functions/hello", .contains = "http://127.0.0.1:9000/2015-03-31/functions/hello/code" },
         .{ .method = .GET, .path = "one/file", .contains = "binary\x00bytes\xff" },
         .{ .path = "ddb/", .target = "DynamoDB_20120810.GetItem", .body =
         \\{"TableName":"books","Key":{"id":{"S":"test"}}}

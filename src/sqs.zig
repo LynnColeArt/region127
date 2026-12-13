@@ -145,7 +145,7 @@ pub fn handle(db: *Store, a: A, io: Io, r: c.Request) !Response {
     w.op = op;
     if (op.len == 0) return w.fault("MissingAction", "The request is missing the parameter Action.");
     const action = std.meta.stringToEnum(Action, op) orelse return w.fault("InvalidAction", try fmt(a, "The action {s} is not valid for this web service.", .{op}));
-    const host = r.header("host");
+    const host = try r.authority(a, db.port);
     if (action == .ListQueues) return list(db, w, form, host);
     const queue_url = form.get("QueueUrl");
     const name = if (action == .CreateQueue or action == .GetQueueUrl) form.get("QueueName") else c.suffix(if (queue_url.len > 0) queue_url else r.path, '/');

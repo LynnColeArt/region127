@@ -6,6 +6,17 @@ from test_ddb import TABLE, definitions, key, put, schema, spec
 
 
 class QueueAdministration(Case):
+    def test_queue_region_precedence(self):
+        for env, expected in (({"AWS_DEFAULT_REGION": "eu-west-2"}, "eu-west-2"),
+                              ({"AWS_REGION": "us-west-1", "AWS_DEFAULT_REGION": "eu-west-2"}, "us-west-1")):
+            with self.subTest(environment=env):
+                self.server.stop()
+                self.server.env = env
+                self.server.start()
+                url = self.server.sqs("CreateQueue", QueueName="work").findtext(".//QueueUrl")
+                doc = self.server.sqs("GetQueueAttributes", QueueUrl=url, **{"AttributeName.1": "QueueArn"})
+                self.assertEqual(doc.findtext(".//Attribute/Value"), f"arn:aws:sqs:{expected}:000000000000:work")
+
     def test_filter_and_paging(self):
         sqs = self.server.sqs
         for name in ("job-2", "job-1", "other"):

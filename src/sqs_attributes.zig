@@ -56,7 +56,7 @@ fn available(db: *c.Store, w: Wire, name: S, q: input.Queue) !c.V {
             .ApproximateNumberOfMessages => try c.encode(a, visible),
             .ApproximateNumberOfMessagesNotVisible => try c.encode(a, inflight),
             .ApproximateNumberOfMessagesDelayed => try c.encode(a, delayed),
-            .QueueArn => try c.fmt(a, "arn:aws:sqs:us-east-1:000000000000:{s}", .{name}),
+            .QueueArn => try c.fmt(a, "arn:aws:sqs:{s}:000000000000:{s}", .{ db.sqs_region, name }),
             .CreatedTimestamp => try c.encode(a, @divTrunc(q.created, 1000)),
             .LastModifiedTimestamp => try c.encode(a, @divTrunc(q.modified, 1000)),
             .VisibilityTimeout => try c.encode(a, q.visibility),

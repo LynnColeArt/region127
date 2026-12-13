@@ -45,7 +45,8 @@ class Server:
         self.log = tempfile.TemporaryFile()
         self.proc = subprocess.Popen([self.exe, "-addr", self.host, *self.flags],
                                      cwd=self.tmp.name, stdout=self.log, stderr=self.log,
-                                     env={**os.environ, **self.env, "TMPDIR": self.tmp.name})
+                                     env={**os.environ, "AWS_REGION": "", "AWS_DEFAULT_REGION": "",
+                                          "FLOCI_REGION": "", **self.env, "TMPDIR": self.tmp.name})
         for _ in range(300):
             self.check()
             try:

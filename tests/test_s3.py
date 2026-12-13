@@ -25,6 +25,18 @@ class S3(Case):
         self.assertTrue(result.findtext("Message"))
         self.assertTrue(result.findtext("Resource").startswith("/"))
 
+    def test_region_configuration(self):
+        for env, expected in (({"FLOCI_REGION": "us-west-2", "AWS_REGION": "eu-west-2"}, "us-west-2"),
+                              ({"AWS_REGION": "eu-central-1"}, "eu-central-1")):
+            with self.subTest(environment=env):
+                self.server.stop()
+                self.server.env = env
+                self.server.start()
+                self.request("PUT", "/regional")
+                head, _ = self.request("HEAD", "/regional")
+                self.assertEqual(head.getheader("x-amz-bucket-region"), expected)
+                self.assertEqual(self.doc("GET", "/regional?location").text, expected)
+
     def test_bucket_subresources(self):
         self.assertEqual(self.created.getheader("location"), "/samples")
         head, _ = self.request("HEAD", "/samples")

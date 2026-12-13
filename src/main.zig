@@ -155,6 +155,13 @@ fn client(io: Io, db: *Store, stream: Io.net.Stream, pool: *Pool, entry: *Pool.E
     defer pool.release(io, entry);
     serve(io, db, stream, entry, pool.timeout_ms) catch return;
 }
+fn regionFromEnv(init: std.process.Init, primary: S, fallback: S) S {
+    for ([_]S{ primary, fallback }) |name| {
+        if (init.environ_map.get(name)) |region| if (region.len > 0) return region;
+    }
+    return "us-east-1";
+}
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
@@ -195,7 +202,15 @@ pub fn main(init: std.process.Init) !void {
     const addr = try Io.net.IpAddress.parseIp4("127.0.0.1", port);
     var server = try addr.listen(io, .{ .reuse_address = true });
     defer server.deinit(io);
-    var emulator = try api.Emulator.init(io, .{ .port = port, .data_dir = data_dir, .runtime_dir = runtime_dir, .credentials = credentials });
+    port = server.socket.address.getPort();
+    var emulator = try api.Emulator.init(io, .{
+        .port = port,
+        .s3_region = regionFromEnv(init, "FLOCI_REGION", "AWS_REGION"),
+        .sqs_region = regionFromEnv(init, "AWS_REGION", "AWS_DEFAULT_REGION"),
+        .data_dir = data_dir,
+        .runtime_dir = runtime_dir,
+        .credentials = credentials,
+    });
     defer emulator.deinit();
     const db = &emulator.store;
     if (runtime_dir != null) std.log.warn("Local Lambda runtimes enabled. Uploaded programs run with your user privileges.", .{});

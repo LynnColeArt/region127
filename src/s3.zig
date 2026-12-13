@@ -82,7 +82,11 @@ fn dispatch(ctx: Context) !c.Response {
     if (!exists) return error.NoSuchBucket;
     if ((m == .PUT or m == .DELETE) and subresource(ctx)) return .{ .status = if (m == .DELETE) .no_content else .ok };
     if (m == .GET and ctx.has("uploads")) return listing.list(ctx);
-    if (m == .GET and ctx.has("location")) return .{ .body = "<LocationConstraint" ++ xml.ns ++ "/>" };
+    if (m == .GET and ctx.has("location")) {
+        const region = ctx.db.s3_region;
+        if (eq(region, "us-east-1")) return .{ .body = "<LocationConstraint" ++ xml.ns ++ "/>" };
+        return .{ .body = try c.fmt(a, "<LocationConstraint" ++ xml.ns ++ ">{s}</LocationConstraint>", .{region}) };
+    }
     if ((m == .GET or m == .PUT) and ctx.has("versioning")) return versioning(ctx);
     if ((m == .GET or m == .PUT or m == .DELETE) and ctx.has("tagging")) return tags.handle(ctx, bucket);
     switch (m) {
@@ -97,7 +101,7 @@ fn dispatch(ctx: Context) !c.Response {
         },
         .HEAD => {
             var response = c.Response{};
-            try response.add(a, "x-amz-bucket-region", "us-east-1");
+            try response.add(a, "x-amz-bucket-region", ctx.db.s3_region);
             return response;
         },
         .POST => if (ctx.has("delete")) return deleteObjects(ctx) else return error.MethodNotAllowed,
