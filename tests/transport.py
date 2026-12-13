@@ -1,15 +1,46 @@
 """HTTP framing, connection lifetimes, and persistent request boundaries."""
 from contextlib import closing
 import http.client
+import os
+import selectors
 import socket
+import subprocess
 import time
 import unittest
-from support import Server
+from support import DEFAULT, Server
 
 HOST = b"Host: localhost\r\n"
 PUT = b"PUT /samples/file HTTP/1.1\r\n" + HOST
 CHUNKED = PUT + b"Transfer-Encoding: chunked\r\n\r\n"
 LIMIT = 16 * 1024 * 1024
+
+
+class Listener(unittest.TestCase):
+    program = os.getenv("SERVER", DEFAULT)
+
+    def test_help_and_options(self):
+        help_text = subprocess.check_output([self.program, "--help"], stderr=subprocess.STDOUT, timeout=5)
+        self.assertIn(b"host access", help_text)
+        for option, value in (("-addr", "0.0.0.0:0"), ("-addr", "127.0.0.1:65536"),
+                              ("-io-timeout-ms", "99"), ("-io-timeout-ms", "300001")):
+            with self.subTest(option=option, value=value):
+                result = subprocess.run([self.program, option, value], capture_output=True, timeout=5)
+                self.assertNotEqual(result.returncode, 0)
+
+    def test_ephemeral_port(self):
+        with subprocess.Popen([self.program, "-addr", "127.0.0.1:0"], stderr=subprocess.PIPE) as proc:
+            try:
+                with selectors.DefaultSelector() as selector:
+                    selector.register(proc.stderr, selectors.EVENT_READ)
+                    self.assertTrue(selector.select(5))
+                address = proc.stderr.readline().decode().strip().split()[-1]
+                self.assertRegex(address, r"^127\.0\.0\.1:[1-9][0-9]*$")
+                with closing(http.client.HTTPConnection(address, timeout=3)) as conn:
+                    conn.request("PUT", "/example")
+                    with conn.getresponse() as res:
+                        self.assertEqual(res.status, 200)
+            finally:
+                proc.terminate()
 
 
 class Transport(unittest.TestCase):

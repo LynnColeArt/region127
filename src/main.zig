@@ -182,6 +182,19 @@ pub fn main(init: std.process.Init) !void {
     var credentials: ?signing.Credentials = null;
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
+        if (eq(args[i], "--help") or eq(args[i], "-h") or eq(args[i], "-help")) {
+            std.debug.print(
+                \\Usage: flocizig [options]
+                \\  -addr 127.0.0.1:PORT     Listen on loopback (default 9000, 0 chooses a free port)
+                \\  -data-dir PATH           Save DynamoDB tables and EventBridge buses and rules
+                \\  -io-timeout-ms N         Socket timeout in milliseconds (100 to 300000, default 15000)
+                \\  -verify-signatures       Check fixture signatures (default credentials test/test)
+                \\  -allow-local-runtimes    Run trusted provided.* Lambda programs as your user on Linux
+                \\                           Uploaded code has host access. Enable only for trusted clients.
+                \\
+            , .{});
+            return;
+        }
         if (eq(args[i], "-verify-signatures")) {
             const user = init.environ_map.get("FLOCIZIG_ACCESS_KEY_ID");
             const secret = init.environ_map.get("FLOCIZIG_SECRET_ACCESS_KEY");
