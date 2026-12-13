@@ -1,0 +1,87 @@
+# Functional coverage
+
+The reference is the [Flocigo executable at `2eb62ee`](https://github.com/LynnColeArt/flocigo/blob/2eb62ee5a431f1f70d9e396943ccca71ad84b13b/cmd/floci/main.go). Its router mounts eight services. We compare observable behavior against that binary and separately test the Zig library and SDK extensions. Floci Java supplies a performance comparison for overlapping features. Its wider service catalog is outside this port.
+
+## Shared HTTP contract
+
+The [matrix](tests/operations.py) requires each of the **101 operation names** below to succeed on both servers. It counts `QueryVectors` as an alias and the local Lambda code download as one route. It also includes the simple ACL endpoints. A successful request here establishes support for the exercised behavior. It does not imply full AWS semantics for that API.
+
+| Service | Names | Required operations |
+| --- | ---: | --- |
+| S3 | 31 | `CreateBucket`, `HeadBucket`, `DeleteBucket`, `ListObjects`, `ListObjectsV2`, `PutObject`, `CopyObject`, `GetObject`, `HeadObject`, `DeleteObject`, `DeleteObjects`, `GetBucketAcl`, `PutBucketAcl`, `PutObjectAcl`, `GetObjectAcl`, `GetBucketLocation`, `GetBucketVersioning`, `PutBucketVersioning`, `GetBucketTagging`, `PutBucketTagging`, `DeleteBucketTagging`, `GetObjectTagging`, `PutObjectTagging`, `DeleteObjectTagging`, `CreateMultipartUpload`, `UploadPart`, `UploadPartCopy`, `ListParts`, `ListMultipartUploads`, `CompleteMultipartUpload`, `AbortMultipartUpload` |
+| SQS | 4 | `CreateQueue`, `DeleteMessage`, `ReceiveMessage`, `SendMessage` |
+| DynamoDB | 8 | `CreateTable`, `DeleteItem`, `GetItem`, `PutItem`, `Query`, `TransactGetItems`, `TransactWriteItems`, `UpdateItem` |
+| EventBridge | 15 | `CreateEventBus`, `DeleteEventBus`, `DeleteRule`, `DescribeEventBus`, `DescribeRule`, `DisableRule`, `EnableRule`, `ListEventBuses`, `ListRules`, `ListTargetsByRule`, `PutEvents`, `PutRule`, `PutTargets`, `RemoveTargets`, `TestEventPattern` |
+| Kinesis | 15 | `CreateStream`, `DecreaseStreamRetentionPeriod`, `DeleteStream`, `DescribeStream`, `DescribeStreamSummary`, `GetRecords`, `GetShardIterator`, `IncreaseStreamRetentionPeriod`, `ListShards`, `ListStreams`, `MergeShards`, `PutRecord`, `PutRecords`, `SplitShard`, `UpdateShardCount` |
+| Step Functions | 8 | `CreateStateMachine`, `DeleteStateMachine`, `DescribeExecution`, `DescribeStateMachine`, `ListExecutions`, `ListStateMachines`, `StartExecution`, `StopExecution` |
+| S3 Vectors | 14 | `CreateVectorBucket`, `CreateVectorIndex`, `DeleteVectorBucket`, `DeleteVectorIndex`, `DeleteVectors`, `GetVectorBucket`, `GetVectorIndex`, `GetVectors`, `ListVectorBuckets`, `ListVectorIndexes`, `ListVectors`, `PutVectors`, `QueryVectors`, `SearchVectors` |
+| Lambda | 6 | `CreateFunction`, `DeleteFunction`, `GetFunction`, `DownloadCode`, `Invoke`, `ListFunctions` |
+
+The same **48 scenarios** produced **656 matched responses from each server** per build mode. This includes happy paths, errors, empty JSON requests, paging, restarts, timeouts and asynchronous work. [The differential test](tests/parity.py) starts fresh processes, checks fixture assertions and compares the response records within each test.
+
+- It compares service, operation, method, HTTP status, application headers and decoded bodies. Generated identifiers, clocks, host addresses, temporary filenames and opaque tokens are normalized. Tests use returned handles to fetch subsequent pages, read messages or finish uploads.
+- JSON object field order is immaterial. The comparison decodes embedded JSON in selected fields and rounds floating-point responses to six decimal places. XML comparison uses local element names and values, preserving repeated-element order. It ignores namespace spelling, attributes and the order between unrelated siblings.
+- Other payloads compare by byte length and SHA-256. For Lambda output containing the generated request ID, the fixture checks the actual value before normalization. Timeout log text can vary by host.
+- Transport headers such as `Date` and `Content-Length` are excluded from the cross-server comparison. [Transport tests](tests/transport.py) separately cover byte framing, pipelining, keep-alive, deadlines and invalid requests. Concurrent completions can arrive in a different order, so the comparison uses counts of records per test.
+
+## SDK and Flocigo routes
+
+The SDK examples in [Python](tests/sdk.py) and [Go](tests/go-sdk/sdk_test.go) use explicit local endpoints, test credentials and the SDKs' own request signing. Use the root or the SDK paths from [the README](README.md#run-locally) when a client expects AWS shapes.
+
+| Behavior | Flocigo-compatible path | SDK path |
+| --- | --- | --- |
+| DynamoDB transaction reads | `/ddb/` preserves the extra `Responses[].Item.Item` wrapper | `/ddb` returns `Responses[].Item` |
+| EventBridge pattern tests | `/eventbridge/` returns `Event` | `/eventbridge` returns `Result` |
+| Kinesis records and shards | `/kinesis/` preserves Go's extra base64 layer, iterator field and signed low bits of hash boundaries | `/kinesis` returns normal blob encoding, `NextShardIterator` and full decimal hash boundaries |
+| Step Functions | `/sfn/` exposes an object definition, Go execution identifiers and `endDate` | `/sfn` exposes the definition as text, machine-scoped identifiers, `stopDate` and failure details |
+| S3 Vectors | `/s3vectors/` supports target names including `CreateVectorIndex` and `SearchVectors` | `/s3vectors` accepts operation paths and SDK names such as `CreateIndex` and `QueryVectors` |
+
+### Additional operations and deliberate differences
+
+- **S3** supports `ListBuckets` at `GET /`. The reference executable returns `NoSuchBucket` there. A boto3 test covers listing the created bucket.
+- **DynamoDB** adds `DescribeTable`, `ListTables`, `UpdateTable`, `DeleteTable`, `Scan`, `BatchGetItem`, `BatchWriteItem`, `TagResource`, `UntagResource`, `ListTagsOfResource` and `ExecuteStatement`. The statement parser supports a subset of SELECT, INSERT, UPDATE and DELETE, including typed parameters, key predicates and paging. The [extension tests](tests/extensions.py) show the supported forms.
+- **DynamoDB updates** accept `SET title = :t` with a bound `:t` value. The reference rejects this expression. Its separate 14-test smoke run has 13 passes and one narrowly matched expected failure. The Zig smoke test requires success. Numbers used in key ordering and arithmetic retain decimal precision.
+- **SQS** adds JSON protocol support, `GetQueueUrl`, `ListQueues`, `GetQueueAttributes`, `SetQueueAttributes`, `ChangeMessageVisibility`, `PurgeQueue` and `DeleteQueue`. The JSON and Query clients share queues, messages, receipts, delay and visibility state.
+- **S3 Vectors** resumes after the last returned key so a page boundary does not omit the first unreturned item. The tests check replacements, distance ties and sorted results.
+- **Data handling** uses a Zig snapshot and an offline Go importer. The [migration tests](tests/migration.py) build real Go snapshots, verify data after a Zig restart, reject damaged inputs and check that existing files are preserved. Flocizig defaults to volatile storage. It never opens the Go files for live writes.
+- **Lambda** requires explicit opt-in before executing a local bootstrap. Its process environment starts from a limited set of variables and the package configuration. The default echo behavior needs no subprocess.
+
+## Service boundaries
+
+| Service | Scope and limits |
+| --- | --- |
+| S3 | Bucket and object tags, conditional reads, range requests, metadata, copy, multipart operations, bulk deletion and listings. Versioning stores the setting without keeping old object versions. ACL reads report a fixed owner and full control. Configuration writes listed below are compatibility acknowledgements. |
+| SQS | Standard queues, binary and string attributes, delay, long polling and receipt handling. Some administrative attributes are metadata only. FIFO ordering groups, deduplication, automatic expiry and redrive processing are outside this implementation. |
+| DynamoDB | Primary and secondary keys, conditions, projections, updates and transactions share an in-memory store. Queries scan and order matching data. Throughput and stream settings are metadata. Capacity metering, a stream consumer API and the entire PartiQL language are outside the implementation. |
+| EventBridge | Buses, rules, event matching, JSON path input selection and templates with local SQS delivery. Schedules are stored without a background scheduler. Targets live for the process lifetime. The CLI accepts target ARNs. Outbound HTTP dispatch is available to an embedding application through its own client. |
+| Kinesis | Record writes and iterator reads with stream and shard metadata. Retention settings do not expire stored records. The resharding endpoints report the reference's informational results without repartitioning stored records. |
+| Step Functions | Synchronous interpreter with a 100-step limit. Supports Pass, Succeed, Fail, Wait and Choice. Task, Map and Parallel advance without invoking services or running branches. StopExecution updates a recorded execution. It cannot interrupt a running Wait. There is no Retry or Catch engine. |
+| Lambda | Inline ZIP uploads, code download, DryRun, synchronous and Event invocations. Unregistered managed runtimes echo the payload. Local Linux `provided.*` execution requires trusted packages. A callback can provide another runtime. |
+| S3 Vectors | Float32 storage, exact cosine or Euclidean search, metadata filters and bounded top-K selection. Search scans stored vectors. Encryption configuration is metadata. |
+
+S3 accepts configuration PUT and DELETE requests for `acl`, `cors`, `website`, `policy`, `lifecycle`, `logging`, `replication`, `requestPayment`, `accelerate`, `notification`, `analytics`, `inventory`, `metrics`, `ownershipControls`, `publicAccessBlock`, `intelligent-tiering`, `object-lock` and `encryption`. Their settings have no enforcement or durable effect. The [S3 tests](tests/test_s3.py) check that these requests leave the bucket usable.
+
+SNS remains a library surface. [Dispatcher](src/delivery.zig) supports direct delivery and filtered fan-out to SQS or HTTP, including raw messages or notification envelopes. It also supports EventBridge target selection and delivery. Lambda destinations return `LambdaNotImplemented`. The server exposes no SNS topic lifecycle API.
+
+## Verification
+
+The [test runner](tests/check.py) combines the following checks for each Zig build. The counts below apply to each build separately. The 656 HTTP comparisons are part of the shared scenarios.
+
+| Group | Tests |
+| --- | ---: |
+| Zig unit and ownership checks | 29 |
+| Shared scenarios against Zig and Go | 48 |
+| Snapshot conversion | 3 |
+| HTTP smoke | 14 |
+| Input and storage safety | 4 |
+| Correctness regressions | 14 |
+| Transport and listener options | 9 |
+| Generated inputs and concurrency | 6 |
+| Additional DynamoDB and SQS operations | 10 |
+| boto3 | 15 |
+| AWS SDK for Go v2 | 8 |
+| **Total per mode** | **160** |
+
+Unit tests run with Zig's leak-checking allocator, inject allocation failures into store mutations and exercise cross-request data lifetimes. Integration tests check rollback on snapshot failure, simultaneous transaction readers, overwrites during response transmission, hostile ZIP paths, runtime timeouts, oversized bodies and malformed requests. These checks sample many inputs. They cannot establish equivalence for every request, timing or failure mode.
+
+See [how to run the tests](README.md#verify) and [the performance report](BENCHMARKS.md).

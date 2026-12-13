@@ -1,56 +1,121 @@
 # Flocizig
 
-Flocizig is a loopback AWS emulator written in Zig 0.16.0. It implements a subset of the eight HTTP services mounted by [Flocigo](https://github.com/LynnColeArt/flocigo) at `2eb62ee`. It builds with the Zig standard library alone. The [benchmark report](BENCHMARKS.md) compares it to Flocigo and Floci 1.5.18.
+Flocizig is a local AWS emulator and embeddable Zig library. It ports the eight HTTP services in [Flocigo](https://github.com/LynnColeArt/flocigo/tree/2eb62ee5a431f1f70d9e396943ccca71ad84b13b) to Zig 0.16.0. The server builds from the Zig standard library alone. Development and verification use Linux x86-64.
 
-## Quick start
+See [functional coverage](PARITY.md) for the operation list and deliberate differences. The [benchmark report](BENCHMARKS.md) compares the same workloads on Zig, Go and Java.
+
+## Run locally
 
 ```sh
 zig build -Doptimize=ReleaseSafe
 ./zig-out/bin/flocizig -addr 127.0.0.1:9000
 ```
 
-The address above is the default. From another terminal, try an S3 round trip.
+The server binds to IPv4 loopback. It prints the actual port on startup, including when you pass `-addr 127.0.0.1:0`. Try these requests in a second terminal with a fresh server.
 
 ```sh
-curl -fsS -X PUT http://127.0.0.1:9000/books
-curl -fsS -X PUT --data-binary 'Treasure Island' http://127.0.0.1:9000/books/title
-curl -fsS http://127.0.0.1:9000/books/title
+url=http://127.0.0.1:9000
+curl -fsS -X PUT "$url/books"
+curl -fsS -X PUT --data-binary 'Treasure Island' "$url/books/title"
+curl -fsS "$url/books/title"
 ```
 
-For DynamoDB and EventBridge persistence, supply `-data-dir /path/to/private/directory`. Use one server per directory. The server atomically replaces `flocizig-v1.json` on changes. Use a fresh directory since the snapshot format differs from Go's. Other services are volatile. A snapshot write error returns HTTP 500 and leaves the change in memory. Snapshot size must stay below 128 MiB.
+The last request returns `Treasure Island`. Use `--help` to list the switches.
 
-## Compatibility
+| Service | Flocigo-compatible path | boto3 endpoint suffix | Wire format |
+| --- | --- | --- | --- |
+| S3 | `/` | root | Path-style REST and XML |
+| Lambda | `/2015-03-31/functions` | root | REST, JSON and bytes |
+| SQS | `/sqs/` | `/sqs` | Query and XML, AWS JSON |
+| DynamoDB | `/ddb/` | `/ddb` | AWS JSON |
+| EventBridge | `/eventbridge/` | `/eventbridge` | AWS JSON |
+| Kinesis | `/kinesis/` | `/kinesis` | AWS JSON |
+| Step Functions | `/sfn/` | `/sfn` | AWS JSON |
+| S3 Vectors | `/s3vectors/` | `/s3vectors` | AWS JSON and operation paths |
 
-Use path-style requests as in [the shared HTTP tests](tests/http_test.py). JSON services dispatch on the operation suffix of `X-Amz-Target`. Region and account defaults are `us-east-1` and `123456789012`.
+For SDK clients, use the suffixes shown without a trailing slash. AWS JSON requests can also use the root when they carry a recognized `X-Amz-Target`. Flocigo's trailing-slash paths preserve a few unusual Go response shapes. [The compatibility notes](PARITY.md#sdk-and-flocigo-routes) explain those differences.
 
-| Route | Implemented behavior | Limits |
-|---|---|---|
-| `/` | S3 bucket and object lifecycle, prefix listing, HEAD, single byte ranges, ETags, If-None-Match, copying, tags, multipart initiate/upload/list/complete/abort | Basic XML handling. No full ACL, versioning, list pagination, bulk deletion or signature validation. |
-| `/2015-03-31/functions` | Lambda create, list, get, code download, delete and `floci/echo` invocation including Event and DryRun responses | Checks ZIP signatures. Does not unpack or run uploaded programs. |
-| `/sqs/` | Query/XML queue creation, URL lookup, send, receive, visibility timeout, delete message, visible count | One message per receive, no long polling, delay or FIFO deduplication. |
-| `/ddb/` | CreateTable, PutItem, GetItem, DeleteItem, simple SET and REMOVE updates, hash and optional range keys | No condition evaluation, transactions, secondary indexes or full attribute validation. Unsupported write conditions are rejected. |
-| `/eventbridge/` | Create, list, describe and delete buses. Put, list, describe, enable, disable and delete rules. | No target execution or event delivery. |
-| `/kinesis/` | Stream lifecycle, shard listing, put one or many records, iterators, reads and retention settings | Follows Go's extra base64 encoding on read. Reshard operations are informational, retention does not expire records. |
-| `/sfn/` | Machine lifecycle, synchronous start, describe and list executions. Pass, Succeed, Fail and basic equality Choice states. | Task, Map and Parallel advance without dispatch. No Wait, asynchronous cancellation or full ASL. |
-| `/s3vectors/` | Vector bucket and index lifecycle, put, get, list, delete, top-K cosine and Euclidean search | Exact scan with f64 arithmetic. No filters, pagination or complete response projections. |
+A boto3 example with local credentials and an explicit loopback endpoint follows.
 
-This is a local development server for trusted clients. It has no authentication or TLS. SDK compatibility depends on the route and operation. Error shapes, validation and metadata differ from Go and AWS. The Go library-only services and embedded library API are outside this executable.
+```python
+import boto3
+from botocore.config import Config
 
-## Memory and concurrency
+s3 = boto3.client(
+    "s3",
+    endpoint_url="http://127.0.0.1:9000",
+    region_name="us-east-1",
+    aws_access_key_id="test",
+    aws_secret_access_key="test",
+    config=Config(proxies={}, s3={"addressing_style": "path"}),
+)
+s3.create_bucket(Bucket="library")
+s3.put_object(Bucket="library", Key="sample", Body=b"hello")
+assert s3.get_object(Bucket="library", Key="sample")["Body"].read() == b"hello"
+```
 
-Use ReleaseSafe for optimized builds with safety checks. Debug and ReleaseSafe retain Zig's bounds and overflow checks. The store owns copies of keys, values and MIME types. A mutex protects operations on the shared map. Handlers copy or serialize results into a request arena before releasing the lock. The HTTP writer finishes before the arena resets. Unit tests use Zig's leak-detecting allocator.
+### Local trust and configuration
 
-The server limits active connections to 64, request bodies to 16 MiB, multipart assembly to 64 MiB, JSON nesting to 64 levels, and stored keys plus values and MIME types to 512 MiB or 100,000 entries. These limits exclude allocator overhead and temporary data. Large listings and searches can require significant additional memory. Idle connections occupy slots and there is no request timeout. Runtime checks and tests cannot guarantee memory safety.
+Use this HTTP server with trusted local clients. It accepts unsigned requests by default. It has no TLS or IAM policy engine.
 
-## Verification
+- `-verify-signatures` checks fixture signatures, including S3 presigned GET and PUT URLs. The default fixture is `test` / `test`. Override both `FLOCIZIG_ACCESS_KEY_ID` and `FLOCIZIG_SECRET_ACCESS_KEY` together. Use disposable test values. The server never needs your AWS account credentials.
+- `FLOCI_REGION`, then `AWS_REGION`, sets S3 bucket location and the region header. SQS queue ARNs use `AWS_REGION`, then `AWS_DEFAULT_REGION`. Both default to `us-east-1`. Other service identities follow Flocigo's local fixtures.
+- `-io-timeout-ms` defaults to 15000 and accepts 100 through 300000. This deadline covers reading a request and writing a response. It is suspended during handler work such as SQS long polling.
+- `floci/echo` works in process. **Enable `-allow-local-runtimes` only with trusted clients and packages.** On Linux this lets uploaded `provided.*` Lambda bootstrap programs run as your user with direct host access. Archive validation, a fresh working directory and a limited environment provide no sandbox. The default rejects host execution.
 
-Run from the repository root with Zig and Python 3.
+### Save state or import from Go
+
+Supply `-data-dir /path/to/private/directory` to save DynamoDB tables, items, indexes and tags, plus EventBridge buses and rules. Use a separate directory per running instance. The server atomically replaces `flocizig-v1.json` after a persistent change. A failed snapshot rolls back the in-memory change and returns HTTP 500. The other services and EventBridge targets are in memory. Without `-data-dir`, all data is in memory.
+
+Stop writes on the Go side or use a consistent copy of its data directory. Run the offline importer before starting Zig on the new directory.
+
+```sh
+zig build migrate -- /path/to/flocigo-data /path/to/new-zig-data
+./zig-out/bin/flocizig -data-dir /path/to/new-zig-data
+```
+
+The importer reads Flocigo v1 `ddb/store.json` and `eventbridge/store.json`. It can import either file alone. It leaves the sources untouched and refuses to replace an existing Zig snapshot. `zig build migration-tool -Doptimize=ReleaseSafe` installs `zig-out/bin/flocizig-import-go` as a separate executable. It takes the same two arguments.
+
+## Embed in a Zig test
+
+Run `zig build example` to exercise [the in-process S3 example](examples/embedded.zig). The package exports the `flocizig` module and [its public types](src/root.zig). Create one `Emulator`, keep it at a stable address and give each `request` its own arena. Pass the decoded path without a leading slash and a separate query string. Consume the response before releasing the input and resetting the arena. Call `deinit` after outstanding requests finish.
+
+Use `registerRunner` for a thread-safe in-process Lambda callback and `waitForIdle` after submitting asynchronous events. Callbacks own their deadlines and return static or job-arena data. The [delivery module](src/delivery.zig) supports SNS subscriptions and EventBridge dispatch with an explicitly supplied queue emulator or HTTP client. The [signing module](src/signing.zig) exposes canonicalization, SigV4 signing and fixture verification.
+
+## Memory and failure handling
+
+Use Debug for development and ReleaseSafe for optimized execution. Both retain Zig's bounds and arithmetic checks. The store copies retained data, including vector coordinates. Read operations can share a lock. Writers journal changes and roll back unsuccessful requests. Handlers serialize or copy response data before unlocking. A request arena stays alive through the response write. Asynchronous jobs own copies of their inputs.
+
+| Resource | Limit |
+| --- | --- |
+| Active connections | 64 |
+| HTTP headers and body | 16 KiB headers and 16 MiB body |
+| HTTP request arena backing | 256 MiB per connection, with at most 256 KiB retained for reuse |
+| JSON | 64 nesting levels and 262,144 structural markers per parsed document |
+| Retained store | 100,000 internal entries and 512 MiB of key, value, MIME and coordinate bytes |
+| Snapshot | Under 128 MiB |
+| Multipart object assembly | 64 MiB |
+| Lambda | 8 simultaneous local jobs, 6 MiB invocation input, 64 MiB expanded ZIP and 4,096 entries |
+
+These are individual limits. Indexes, allocator overhead, worker stacks, snapshots, additional scratch memory and subprocesses also consume memory. The server has no process-wide RSS cap. Runtime checks, leak detection and allocation-failure tests reduce risk but cannot prove memory safety.
+
+## Verify
+
+From the project root, the standard checks need Zig and Python 3. The Linux runtime tests generate their own small packages and execute local fixtures in temporary directories.
 
 ```sh
 zig build test
-zig build -Doptimize=ReleaseSafe
-python3 tests/http_test.py -v
-python3 tests/safety.py -v
+python3 tests/check.py --mode both
 ```
 
-To exercise the same HTTP tests against an existing Go build, use `SERVER=/absolute/path/to/flocigo python3 tests/http_test.py -v`. At Go revision `2eb62ee`, the standard `SET title = :t` expression with a `:t` value binding produced a ValidationException. The test remains enabled to track that difference.
+For live comparison and both AWS SDK suites, use a Flocigo checkout, Git, tar, Go 1.26.4 and Python with boto3. The Go SDK dependencies are pinned in [a test-only module](tests/go-sdk/go.mod).
+
+```sh
+python3 -m venv /tmp/flocizig-sdk
+/tmp/flocizig-sdk/bin/python -m pip install boto3==1.44.23
+/tmp/flocizig-sdk/bin/python tests/check.py --mode both --go ../flocigo --sdk --go-sdk
+```
+
+The three optional switches work independently. `--go` builds the committed Go revision in a temporary directory, runs its tests, checks both servers against the [same fixtures](tests/parity.py) and verifies migration. The SDK tests use local fixture credentials. See [testing results and boundaries](PARITY.md) before relying on a particular service.
+
+For performance measurements, follow [the reproduction instructions](BENCHMARKS.md#reproduce). The benchmark builds committed copies of all three projects and checks each measured workload.
