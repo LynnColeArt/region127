@@ -151,7 +151,7 @@ pub const Store = struct {
         try io.sleep(duration, .awake);
     }
     pub fn persistent(k: S) bool {
-        return starts(k, "ddb/") or starts(k, "item/") or starts(k, "bus/") or starts(k, "rule/");
+        return starts(k, "ddb/") or starts(k, "schema/") or starts(k, "item/") or starts(k, "bus/") or starts(k, "rule/");
     }
     pub fn restore(self: *Store, io: Io) !void {
         const path = self.snapshot orelse return;
@@ -171,8 +171,8 @@ pub const Store = struct {
             const data = e.value_ptr.string;
             const val = try parse(a, data);
             if (starts(k, "ddb/")) {
-                if (val != .array or val.array.items.len != 2) return error.InvalidSnapshot;
-                for (val.array.items) |attr| if (attr != .string) return error.InvalidSnapshot;
+                const names = if (val == .array) val.array.items else try array(val, "names");
+                if (names.len != 2 or names[0] != .string or names[1] != .string) return error.InvalidSnapshot;
             } else if (val != .object) return error.InvalidSnapshot;
             try self.save(k, data);
         }

@@ -51,3 +51,84 @@ class Regressions(Case):
         self.assertEqual(values[0]["id"], res["Entries"][1]["EventId"])
         self.assertEqual(values[0]["time"], "1970-01-01T00:00:00Z")
         self.assertEqual(values[1:], [{"constant": True}, ["one", "two"], {"who": "one", "n": 4}])
+
+
+class DynamoDBCorrections(Case):
+    service = "ddb"
+
+    def setUp(self):
+        super().setUp()
+        from test_ddb import schema, definitions, TABLE
+        self.call("CreateTable", TableName=TABLE, AttributeDefinitions=definitions(pk="S", sk="N"),
+                  KeySchema=schema("pk", "sk"))
+
+    def test_transaction_sdk_shape_and_rollback(self):
+        from test_ddb import put, spec
+        first = dict(Put=put(1, title={"S": "one"}))
+        self.fault("TransactWriteItems", "ValidationException", TransactItems=[first, first])
+        self.assertEqual(self.call("GetItem", **spec(1)), {})
+        self.call("TransactWriteItems", TransactItems=[first])
+        result = self.call("TransactGetItems", TransactItems=[
+            dict(Get=spec(1, ProjectionExpression="title")), dict(Get=spec(2)), dict(Get=spec(3))])
+        self.assertEqual(result["Responses"], [{"Item": {"title": {"S": "one"}}}, {}, {}])
+        # A late invalid update must not allow an earlier successful write to persist.
+        self.fault("TransactWriteItems", "TransactionCanceledException", TransactItems=[
+            dict(Delete=spec(1)), dict(Update=spec(2, UpdateExpression="REMOVE pk"))])
+        self.server.stop()
+        self.server.start()
+        self.assertEqual(self.call("GetItem", **spec(1))["Item"], first["Put"]["Item"])
+        self.assertEqual(self.call("GetItem", **spec(2)), {})
+
+    def test_atomic_counters_and_conditions(self):
+        from test_ddb import spec, put
+        from concurrent.futures import ThreadPoolExecutor
+        original = put(1, n={"N": "9007199254740992"})
+        self.call("PutItem", **original)
+        def add(_):
+            return self.call("UpdateItem", **spec(1), UpdateExpression="ADD #num :inc",
+                             ConditionExpression="attribute_exists(pk) AND #num >= :zero",
+                             ExpressionAttributeNames={"#num": "n"},
+                             ExpressionAttributeValues={":inc": {"N": "0.1"}, ":zero": {"N": "0"}},
+                             ReturnValues="UPDATED_NEW")["Attributes"]["n"]["N"]
+        with ThreadPoolExecutor(8) as pool:
+            values = list(pool.map(add, range(40)))
+        self.assertEqual(len(set(values)), 40)
+        self.assertEqual(self.call("GetItem", **spec(1))["Item"]["n"]["N"], "9007199254740996")
+        err = self.fault("DeleteItem", "ConditionalCheckFailedException", **spec(1),
+                         ConditionExpression="n < :zero", ExpressionAttributeValues={":zero": {"N": "0"}},
+                         ReturnValuesOnConditionCheckFailure="ALL_OLD")
+        self.assertEqual(err["Item"]["n"]["N"], "9007199254740996")
+
+    def test_document_updates(self):
+        from test_ddb import spec, put
+        self.call("PutItem", **put(1, profile={"M": {"name": {"S": "old"}}}, tags={"SS": ["x", "y"]},
+                                  count={"N": "10"}, stale={"NULL": True}))
+        updated = self.call("UpdateItem", **spec(1),
+                            UpdateExpression="SET #p.name = :name, tasks = list_append(if_not_exists(tasks, :empty), :new), "
+                                             "count = count - :inc REMOVE stale DELETE tags :remove",
+                            ConditionExpression="contains(tags, :tag) AND size(tags) BETWEEN :inc AND :max",
+                            ExpressionAttributeNames={"#p": "profile"}, ReturnValues="ALL_NEW",
+                            ExpressionAttributeValues={":name": {"S": "new"}, ":empty": {"L": []},
+                                                       ":new": {"L": [{"S": "read"}]}, ":inc": {"N": "1"},
+                                                       ":tag": {"S": "x"}, ":remove": {"SS": ["x"]}, ":max": {"N": "3"}})
+        self.assertEqual(updated["Attributes"], put(1, profile={"M": {"name": {"S": "new"}}}, tags={"SS": ["y"]},
+                                                    tasks={"L": [{"S": "read"}]}, count={"N": "9"})["Item"])
+        self.fault("UpdateItem", "ValidationException", **spec(1), UpdateExpression="REMOVE tasks, tasks[0]")
+        self.fault("UpdateItem", "ValidationException", **spec(1), UpdateExpression="REMOVE pk")
+        self.assertEqual(self.call("GetItem", **spec(1), ProjectionExpression="profile.name,tasks[0]")["Item"],
+                         {k: updated["Attributes"][k] for k in ("profile", "tasks")})
+
+    def test_expression_query_and_table_lifecycle(self):
+        from test_ddb import TABLE, put, PK
+        for n in (2, 4, 6):
+            self.call("PutItem", **put(n, label={"S": "even"}))
+        req = dict(TableName=TABLE, KeyConditionExpression="pk=:p AND sk BETWEEN :low AND :high",
+                   FilterExpression="begins_with(label, :prefix)",
+                   ExpressionAttributeValues={":p": PK, ":low": {"N": "2"}, ":high": {"N": "4"}, ":prefix": {"S": "ev"}})
+        self.assertEqual(self.call("Query", **req)["Count"], 2)
+        self.assertEqual(self.call("ListTables")["TableNames"], [TABLE])
+        self.assertEqual(self.call("DescribeTable", TableName=TABLE)["Table"]["ItemCount"], 3)
+        self.assertEqual(self.call("Scan", TableName=TABLE, Select="COUNT")["Count"], 3)
+        self.call("DeleteTable", TableName=TABLE)
+        self.assertEqual(self.call("ListTables")["TableNames"], [])
+        self.fault("DescribeTable", "ResourceNotFoundException", TableName=TABLE)

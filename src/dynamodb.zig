@@ -1,91 +1,209 @@
 const std = @import("std");
 const c = @import("core.zig");
+const val = @import("ddb_value.zig");
+const paths = @import("ddb_path.zig");
+const Table = @import("ddb_table.zig");
+const Condition = @import("ddb_condition.zig");
+const update = @import("ddb_update.zig");
+const query = @import("ddb_query.zig");
 const A = c.A;
 const S = c.S;
-const fmt = c.fmt;
 const V = c.V;
-const Response = c.Response;
 const Store = c.Store;
+const Response = c.Response;
 const eq = c.eq;
-const starts = c.starts;
-const join = c.join;
-const parse = c.parse;
-const encode = c.encode;
-const field = c.field;
-const str = c.str;
-const nameOf = c.nameOf;
-const array = c.array;
-const json = c.json;
-const jerr = c.jerr;
-const missing = c.missing;
-const unknown = c.unknown;
-const empty = c.empty;
+const prefix = "com.amazonaws.dynamodb.v20120810#";
+const failed_message = "The conditional request failed";
 
-pub fn handle(db: *Store, a: A, op: S, v: V) !Response {
-    const table = try nameOf(v, "TableName");
-    if (table.len < 3 or table.len > 255) return error.Invalid;
-    const k = try join(a, &.{ "ddb", table });
-    if (eq(op, "CreateTable")) {
-        if (db.get(k) != null) return jerr(a, "ResourceInUseException");
-        const schema = try array(v, "KeySchema");
-        var hash: ?S = null;
-        var range: ?S = null;
-        for (schema) |attr| {
-            const t = try str(attr, "KeyType");
-            const n = try str(attr, "AttributeName");
-            if (eq(t, "HASH") and hash == null) hash = n else if (eq(t, "RANGE") and range == null) range = n else return error.Invalid;
-        }
-        const keys = [_]S{ hash orelse return error.Invalid, range orelse "" };
-        for (keys) |name| {
-            if (name.len == 0) continue;
-            for (try array(v, "AttributeDefinitions")) |def| {
-                if (eq(try str(def, "AttributeName"), name)) break;
-            } else return error.Invalid;
-        }
-        try db.save(k, try encode(a, keys));
-        return json(a, .{ .TableDescription = .{ .TableName = table, .TableStatus = "ACTIVE", .KeySchema = schema } });
+pub fn invalid(a: A, msg: S) !Response {
+    return c.fault(a, prefix ++ "ValidationException", msg);
+}
+
+const Reference = struct {
+    table: Table,
+    id: S,
+    value: V,
+    fn read(db: *Store, a: A, req: V, put: bool) !Reference {
+        const table = try Table.load(db, a, try Table.tableName(req));
+        const value = try c.field(req, if (put) "Item" else "Key");
+        return .{ .table = table, .id = try table.id(a, value, !put), .value = value };
     }
-    const schema = try parse(a, db.get(k) orelse return missing(a));
-    const put = eq(op, "PutItem");
-    if (!put and !eq(op, "UpdateItem") and !eq(op, "GetItem") and !eq(op, "DeleteItem")) return unknown(a);
-    if (v.object.contains("ConditionExpression") or v.object.contains("Expected")) return error.Invalid;
-    const item = try field(v, if (put) "Item" else "Key");
-    var keys = [_]V{ .null, .null };
-    for (schema.array.items, 0..) |name, i| {
-        if (name.string.len == 0) continue;
-        const val = try field(item, name.string);
-        if (val != .object or val.object.count() != 1) return error.Invalid;
-        keys[i] = val;
+    fn get(self: Reference, db: *Store, a: A, projection: paths.Projection) !V {
+        const raw = db.get(self.id) orelse return .null;
+        const item = try projection.project(a, try c.parse(a, raw));
+        return if (item == .object and item.object.count() != 0) item else .null;
     }
-    const id = try join(a, &.{ "item", table, try encode(a, keys) });
-    if (eq(op, "UpdateItem")) {
-        var updated = if (db.get(id)) |data| try parse(a, data) else item;
-        const expr = try str(v, "UpdateExpression");
-        const set = starts(expr, "SET ");
-        if (!set and !starts(expr, "REMOVE ")) return error.Invalid;
-        var fields = std.mem.splitScalar(u8, expr[if (set) @as(usize, 4) else 7..], ',');
-        while (fields.next()) |part| {
-            var pair = std.mem.splitScalar(u8, part, '=');
-            const label = std.mem.trim(u8, pair.first(), " ");
-            const attr = if (starts(label, "#")) try str(try field(v, "ExpressionAttributeNames"), label) else label;
-            if (attr.len == 0 or std.mem.findAny(u8, attr, ".[] ") != null) return error.Invalid;
-            for (schema.array.items) |name| if (eq(attr, name.string)) return error.Invalid;
-            if (set) {
-                const val = try field(try field(v, "ExpressionAttributeValues"), std.mem.trim(u8, pair.rest(), " "));
-                if (val != .object or val.object.count() != 1) return error.Invalid;
-                try updated.object.put(a, attr, val);
-            } else {
-                if (pair.rest().len > 0) return error.Invalid;
-                _ = updated.object.swapRemove(attr);
+};
+fn getItem(db: *Store, a: A, req: V) !Response {
+    const ref = try Reference.read(db, a, req, false);
+    const p = try paths.Projection.read(a, req);
+    if (p.empty()) {
+        const raw = db.get(ref.id) orelse return c.empty();
+        return .{ .mime = c.json10, .body = try c.fmt(a, "{{\"Item\":{s}}}", .{raw}) };
+    }
+    const item = try ref.get(db, a, p);
+    return if (item == .null) c.empty() else c.json(a, .{ .Item = item });
+}
+
+const Write = enum { Put, Update, Delete, ConditionCheck };
+const Result = struct { failed: bool = false, attrs: V = .null };
+
+fn write(db: *Store, a: A, ref: Reference, op: Write, req: V) !Result {
+    const rv = c.str(req, "ReturnValues") catch "NONE";
+    if (!eq(rv, "NONE") and !eq(rv, "ALL_OLD") and !eq(rv, "ALL_NEW") and !eq(rv, "UPDATED_NEW") and !eq(rv, "UPDATED_OLD")) return error.InvalidReturnValues;
+    const failure = c.str(req, "ReturnValuesOnConditionCheckFailure") catch "NONE";
+    if (!eq(failure, "ALL_OLD") and !eq(failure, "NONE")) return error.InvalidReturnValues;
+    const cond = try Condition.read(a, req, "ConditionExpression", "Expected");
+    if (op == .ConditionCheck and cond.program.items.len == 0) return error.InvalidExpression;
+    const old = if (db.get(ref.id)) |raw| try c.parse(a, raw) else V.null;
+    if (!try cond.matches(a, old)) return .{ .failed = true, .attrs = if (eq(failure, "ALL_OLD")) old else .null };
+    var attrs = if (eq(rv, "ALL_OLD")) old else V.null;
+    switch (op) {
+        .ConditionCheck => {},
+        .Delete => try db.remove(ref.id),
+        .Put => {
+            try val.validateItem(a, ref.value);
+            try ref.table.checkIndexes(db, a, ref.value);
+            try db.save(ref.id, try c.encode(a, ref.value));
+        },
+        .Update => {
+            const result = try update.apply(a, req, ref.table.primary.names, if (old == .null) ref.value else old);
+            try ref.table.checkIndexes(db, a, result.item);
+            try db.save(ref.id, try c.encode(a, result.item));
+            if (eq(rv, "ALL_NEW")) attrs = result.item;
+            if (!result.changed.empty() and (eq(rv, "UPDATED_OLD") or eq(rv, "UPDATED_NEW"))) {
+                attrs = try result.changed.project(a, if (eq(rv, "UPDATED_OLD")) old else result.item);
             }
+        },
+    }
+    return .{ .attrs = attrs };
+}
+fn writeItem(db: *Store, a: A, op: Write, req: V) !Response {
+    const ref = try Reference.read(db, a, req, op == .Put);
+    const result = try write(db, a, ref, op, req);
+    if (result.failed) {
+        var res = try c.toJson(a, .{ .__type = prefix ++ "ConditionalCheckFailedException", .message = failed_message, .Item = if (result.attrs != .null) result.attrs else @as(?V, null) });
+        res.status = .bad_request;
+        return res;
+    }
+    if (result.attrs == .object and result.attrs.object.count() != 0) return c.json(a, .{ .Attributes = result.attrs });
+    return c.empty();
+}
+
+fn transactGet(db: *Store, a: A, req: V) !Response {
+    const items = try c.array(req, "TransactItems");
+    if (items.len == 0 or items.len > 100) return error.InvalidTransaction;
+    var seen = std.StringHashMap(void).init(a);
+    var responses = val.list(a);
+    for (items) |wrapper| {
+        if (wrapper != .object or wrapper.object.count() != 1) return error.InvalidTransaction;
+        const spec = try c.field(wrapper, "Get");
+        const ref = try Reference.read(db, a, spec, false);
+        if ((try seen.getOrPut(ref.id)).found_existing) return error.DuplicateItem;
+        const item = try ref.get(db, a, try paths.Projection.read(a, spec));
+        var result = c.object();
+        if (item != .null) try result.object.put(a, "Item", item);
+        try responses.array.append(result);
+    }
+    return c.json(a, .{ .Responses = responses, .UnprocessedKeys = val.list(a) });
+}
+
+// The request journal rolls back the complete batch on a failure response.
+// Resolve and deduplicate the primary keys first. Each condition can then
+// see the corresponding pre-transaction item even after unrelated writes.
+fn transactWrite(db: *Store, a: A, req: V) !Response {
+    const items = try c.array(req, "TransactItems");
+    if (items.len == 0 or items.len > 25) return error.InvalidTransaction;
+    const Action = struct { op: Write, ref: Reference, request: V };
+    const actions = try a.alloc(Action, items.len);
+    var seen = std.StringHashMap(void).init(a);
+    for (items, actions) |wrapper, *action| {
+        if (wrapper != .object or wrapper.object.count() != 1) return error.InvalidTransaction;
+        const op = std.meta.stringToEnum(Write, wrapper.object.keys()[0]) orelse return error.InvalidTransaction;
+        const spec = wrapper.object.values()[0];
+        const ref = try Reference.read(db, a, spec, op == .Put);
+        if ((try seen.getOrPut(ref.id)).found_existing) return error.DuplicateItem;
+        action.* = .{ .op = op, .ref = ref, .request = spec };
+    }
+    var reasons = val.list(a);
+    var failed = false;
+    for (actions) |action| {
+        const result = write(db, a, action.ref, action.op, action.request) catch |err| switch (err) {
+            error.OutOfMemory, error.StoreFull => return err,
+            else => {
+                failed = true;
+                try reasons.array.append(try c.from(a, .{ .Code = "ValidationError", .Message = @errorName(err) }));
+                continue;
+            },
+        };
+        if (result.failed) {
+            failed = true;
+            var reason = try c.from(a, .{ .Code = "ConditionalCheckFailed", .Message = failed_message });
+            if (result.attrs != .null) try reason.object.put(a, "Item", result.attrs);
+            try reasons.array.append(reason);
+        } else try reasons.array.append(try c.from(a, .{ .Code = "None", .Message = null }));
+    }
+    if (!failed) return c.empty();
+    var response = try c.json(a, .{ .__type = prefix ++ "TransactionCanceledException", .message = "Transaction cancelled, please request cancellation for this transaction", .CancellationReasons = reasons });
+    response.status = .bad_request;
+    return response;
+}
+
+fn listTables(db: *Store, a: A, req: V) !Response {
+    const keys = try db.keys(a, "ddb/");
+    const limit = try c.optionalNumber(req, "Limit", 100, 100);
+    const marker = c.text(req, "ExclusiveStartTableName");
+    var names: std.ArrayList(S) = .empty;
+    var last: ?S = null;
+    for (keys) |key| {
+        const name = key[4..];
+        if (!std.mem.lessThan(u8, marker, name)) continue;
+        if (names.items.len == limit) {
+            last = names.items[limit - 1];
+            break;
         }
-        const rv = str(v, "ReturnValues") catch "NONE";
-        if (!eq(rv, "ALL_NEW") and !eq(rv, "NONE")) return error.Invalid;
-        try db.save(id, try encode(a, updated));
-        return if (eq(rv, "ALL_NEW")) json(a, .{ .Attributes = updated }) else empty();
+        try names.append(a, name);
     }
-    if (put) try db.save(id, try encode(a, item)) else if (eq(op, "DeleteItem")) try db.remove(id) else if (db.get(id)) |data| {
-        return .{ .mime = "application/x-amz-json-1.0", .body = try fmt(a, "{{\"Item\":{s}}}", .{data}) };
-    }
-    return empty();
+    return c.toJson(a, .{ .TableNames = names.items, .LastEvaluatedTableName = last });
+}
+fn tableOp(db: *Store, a: A, req: V, remove: bool) !Response {
+    const table = try Table.load(db, a, try Table.tableName(req));
+    var desc = try table.description(db, a);
+    if (desc != .object) return error.InvalidSchema;
+    const items = try db.keys(a, try c.join(a, &.{ "item", table.name, "" }));
+    try desc.object.put(a, "ItemCount", .{ .integer = @intCast(items.len) });
+    if (!remove) return c.json(a, .{ .Table = desc });
+    for (items) |item| try db.remove(item);
+    try db.remove(try c.join(a, &.{ "schema", table.name }));
+    try db.remove(try c.join(a, &.{ "ddb", table.name }));
+    try desc.object.put(a, "TableStatus", c.string("DELETING"));
+    return c.json(a, .{ .TableDescription = desc });
+}
+
+fn dispatch(db: *Store, a: A, op: S, req: V, io: c.Io) !Response {
+    const capacity = c.text(req, "ReturnConsumedCapacity");
+    if (capacity.len != 0 and !eq(capacity, "INDEXES") and !eq(capacity, "TOTAL") and !eq(capacity, "NONE")) return error.InvalidCapacity;
+    if (eq(op, "CreateTable")) return Table.create(db, a, req, io);
+    if (eq(op, "ListTables")) return listTables(db, a, req);
+    if (eq(op, "DescribeTable") or eq(op, "DeleteTable")) return tableOp(db, a, req, eq(op, "DeleteTable"));
+    if (eq(op, "GetItem")) return getItem(db, a, req);
+    if (eq(op, "PutItem")) return writeItem(db, a, .Put, req);
+    if (eq(op, "UpdateItem")) return writeItem(db, a, .Update, req);
+    if (eq(op, "DeleteItem")) return writeItem(db, a, .Delete, req);
+    if (eq(op, "TransactGetItems")) return transactGet(db, a, req);
+    if (eq(op, "TransactWriteItems")) return transactWrite(db, a, req);
+    if (eq(op, "Query") or eq(op, "Scan")) return query.run(db, a, try Table.load(db, a, try Table.tableName(req)), req, eq(op, "Scan"));
+    return c.unknown(a);
+}
+pub fn handle(db: *Store, a: A, op: S, req: V, io: c.Io) !Response {
+    return dispatch(db, a, op, req, io) catch |err| switch (err) {
+        error.OutOfMemory, error.StoreFull => return err,
+        error.MissingTable => c.fault(a, prefix ++ "ResourceNotFoundException", "Requested resource not found"),
+        error.TableInUse => c.fault(a, prefix ++ "ResourceInUseException", "Table already exists"),
+        error.DuplicateItem => invalid(a, "Transaction request cannot include multiple operations on one item"),
+        error.InvalidKey => invalid(a, "The provided key element does not match the schema"),
+        error.InvalidExpression => invalid(a, "Invalid expression"),
+        error.InvalidSchema => invalid(a, "Invalid key schema or attribute definition"),
+        else => invalid(a, try c.fmt(a, "One or more parameter values were invalid: {s}", .{@errorName(err)})),
+    };
 }

@@ -52,7 +52,7 @@ fn dispatch(db: *Store, a: A, io: Io, r: Request, svc: Service) !Response {
     const v = if (body.len == 0) c.object() else try parse(a, body);
     if (v != .object) return error.Invalid;
     switch (svc) {
-        .ddb => return @import("dynamodb.zig").handle(db, a, op, v),
+        .ddb => return @import("dynamodb.zig").handle(db, a, op, v, io),
         .eventbridge => return @import("events.zig").handle(db, a, op, v, io, r),
         .kinesis => return @import("kinesis.zig").handle(db, a, op, v),
         .sfn => return @import("states.zig").handle(db, a, op, v, io),
@@ -77,9 +77,10 @@ fn route(r: Request, db: *Store, a: A, io: Io) !Response {
             .sfn => try @import("states.zig").invalid(a, "Malformed JSON request body."),
             .s3vectors => try @import("vectors.zig").invalid(a, "Invalid S3 Vectors request."),
             .lambda => try jerr(a, "InvalidParameterValueException"),
-            else => try jerr(a, "ValidationException"),
+            .ddb => try @import("dynamodb.zig").invalid(a, "Invalid request body"),
         },
     };
+    if (svc == .ddb) try response.add(a, "x-amzn-RequestId", try c.uuid(a, io));
     if (svc == .kinesis or svc == .s3vectors) {
         response.mime = if (svc == .kinesis) c.json11 else "application/json";
         try response.add(a, "x-amzn-RequestId", try c.uuid(a, io));
