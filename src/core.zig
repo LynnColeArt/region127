@@ -448,3 +448,19 @@ test "journal rolls back inserts, overwrites and deletes in reverse order" {
         }
     }
 }
+
+/// Accept standard and URL-safe tokens, with or without padding.
+pub fn decodeToken(a: A, token: S) !S {
+    if (token.len > 8192) return error.Invalid;
+    const raw = try a.dupe(u8, token);
+    for (raw) |*ch| switch (ch.*) {
+        '-' => ch.* = '+',
+        '_' => ch.* = '/',
+        else => {},
+    };
+    if (std.mem.endsWith(u8, raw, "=")) return unbase64(a, raw);
+    const dec = std.base64.standard_no_pad.Decoder;
+    const bytes = try a.alloc(u8, try dec.calcSizeForSlice(raw));
+    try dec.decode(bytes, raw);
+    return bytes;
+}

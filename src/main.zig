@@ -76,7 +76,10 @@ fn route(r: Request, db: *Store, a: A, io: Io) !Response {
             else => try jerr(a, "ValidationException"),
         },
     };
-    if (svc == .kinesis) response.mime = c.json11;
+    if (svc == .kinesis) {
+        response.mime = c.json11;
+        try response.add(a, "x-amzn-RequestId", try c.uuid(a, io));
+    }
     if (@intFromEnum(response.status) < 400) {
         db.flush(io, a) catch |err| {
             std.log.err("snapshot failed: {s}", .{@errorName(err)});
