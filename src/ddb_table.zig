@@ -53,7 +53,7 @@ pub const Keys = struct {
 };
 pub const kinds = [_]S{ "GlobalSecondaryIndexes", "LocalSecondaryIndexes" };
 pub fn tableName(req: V) !S {
-    const name = try c.nameOf(req, "TableName");
+    const name = c.nameOf(req, "TableName") catch return error.InvalidTable;
     if (name.len < 3 or name.len > 255) return error.InvalidTable;
     return name;
 }

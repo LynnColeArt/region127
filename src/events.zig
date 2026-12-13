@@ -133,7 +133,8 @@ fn putRule(db: *Store, a: A, v: V, bus: S, k: S) !Response {
 fn testPattern(a: A, v: V, sdk: bool) !Response {
     const filter = text(v, "EventPattern");
     const event = text(v, "Event");
-    if (filter.len == 0 or event.len == 0) return targets.fault(a, "ValidationException", "EventPattern and Event are required.");
+    if (filter.len == 0) return targets.fault(a, "ValidationException", "EventPattern is required.");
+    if (event.len == 0) return targets.fault(a, "ValidationException", "Event is required.");
     const doc = c.parse(a, filter) catch V.null;
     if (try pattern.issue(a, doc)) |reason| return targets.fault(a, "InvalidEventPatternException", try fmt(a, "Event pattern is not valid. Reason: {s}", .{reason}));
     const obj = c.parse(a, event) catch return targets.fault(a, "ValidationException", "Event must be a valid JSON object.");
@@ -181,18 +182,25 @@ fn putEvents(db: *Store, a: A, io: Io, v: V) !Response {
     return c.toJson(a, .{ .Entries = results, .FailedEntryCount = failures });
 }
 
-pub fn handle(db: *Store, a: A, target: S, v: V, io: Io, r: c.Request) !Response {
-    if (r.method != .POST) return fault(a, "UnsupportedOperationException", "Only HTTP POST is supported.");
-    if (target.len == 0) return fault(a, "MissingActionException", "Request is missing the X-Amz-Target header.");
-    const op = std.meta.stringToEnum(Op, target) orelse return fault(a, "UnknownOperationException", "");
-    var response = try invoke(db, a, op, v, io, !c.starts(r.path, "eventbridge/"));
-    switch (op) {
-        .PutTargets, .RemoveTargets, .ListTargetsByRule, .PutEvents, .TestEventPattern => response.mime = c.json11,
-        else => {
-            response.mime = if (std.mem.find(u8, r.contentType(), "x-amz-json-1.0") != null) c.json10 else c.json11;
-            try response.add(a, "x-amzn-RequestId", try c.uuid(a, io));
-        },
-    }
+pub fn handle(db: *Store, a: A, target: S, parsed: ?V, io: Io, r: c.Request) !Response {
+    const op = std.meta.stringToEnum(Op, target);
+    var response = if (r.method != .POST)
+        try fault(a, "UnsupportedOperationException", try fmt(a, "HTTP method {s} is not supported.", .{@tagName(r.method)}))
+    else if (target.len == 0)
+        try fault(a, "MissingActionException", "Request is missing the X-Amz-Target header.")
+    else if (op) |action| blk: {
+        const v = parsed orelse try c.requestObject(a, r.body);
+        var res = try invoke(db, a, action, v, io, !c.starts(r.path, "eventbridge/"));
+        switch (action) {
+            .PutTargets, .RemoveTargets, .ListTargetsByRule, .PutEvents, .TestEventPattern => {
+                res.mime = c.json11;
+                return res;
+            },
+            else => break :blk res,
+        }
+    } else try fault(a, "UnknownOperationException", "");
+    response.mime = if (std.mem.find(u8, r.contentType(), "x-amz-json-1.0") != null) c.json10 else c.json11;
+    try response.add(a, "x-amzn-RequestId", try c.uuid(a, io));
     return response;
 }
 fn invoke(db: *Store, a: A, op: Op, v: V, io: Io, sdk: bool) !Response {

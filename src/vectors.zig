@@ -244,7 +244,10 @@ fn list(db: *Store, a: A, op: Operation, prefix: S, v: V) !Response {
     const decoded = c.decodeToken(a, raw) catch "";
     const after = if (c.starts(decoded, "v1:")) decoded[3..] else raw;
     const filter = if (op == .ListVectorBuckets) text(v, "prefix") else "";
-    const count = if (op == .ListVectors and get(v, "segmentCount") != .null) try c.number(v, "segmentCount", 1, 32) else 0;
+    const count = if (op == .ListVectors and get(v, "segmentCount") != .null)
+        c.number(v, "segmentCount", 1, 32) catch return invalid(a, "segmentCount must be between 1 and 32.")
+    else
+        0;
     const idx = if (count != 0) c.number(v, "segmentIndex", 0, @intCast(count - 1)) catch return invalid(a, "segmentIndex must be between 0 and segmentCount - 1.") else 0;
     const projection = try Projection.of(v, op);
     var result: std.ArrayList(V) = .empty;
@@ -277,13 +280,25 @@ fn list(db: *Store, a: A, op: Operation, prefix: S, v: V) !Response {
         else => unreachable,
     };
 }
-fn createIndex(db: *Store, a: A, k: S, b: S, n: S, v: V, now: i64) !Response {
-    if (!validName(n)) return invalid(a, "Invalid vector index name.");
-    const dim = c.number(v, "dimension", 1, 4096) catch return invalid(a, try fmt(a, "The dimension {s} is not valid. The dimension must be between 1 and 4096.", .{try c.encode(a, get(v, "dimension"))}));
+fn invalidName(a: A, kind: S, name: S) !Response {
+    if (name.len == 0) return invalid(a, try fmt(a, "vector {s} name must not be empty.", .{kind}));
+    return invalid(a, try fmt(a, "The vector {s} name {s} is not valid. Names must be 3 to 63 characters of letters, digits, dots, underscores or hyphens.", .{ kind, try c.encode(a, name) }));
+}
+
+fn createIndex(db: *Store, a: A, bucket: S, b: S, v: V, now: i64) !Response {
+    const n = text(v, "indexName");
+    if (!validName(n)) return invalidName(a, "index", n);
+    const data_type = c.str(v, "dataType") catch "float32";
+    if (!eq(data_type, "float32")) return invalid(a, try fmt(a, "The data type {s} is not supported; only float32 is supported.", .{try c.encode(a, data_type)}));
+    const dim = c.number(v, "dimension", 1, 4096) catch {
+        const given = get(v, "dimension");
+        return invalid(a, try fmt(a, "The dimension {s} is not valid. The dimension must be between 1 and 4096.", .{if (given == .null) "0" else try c.encode(a, given)}));
+    };
     const metric = c.str(v, "distanceMetric") catch "cosine";
-    if (!eq(metric, "cosine") and !eq(metric, "euclidean")) return invalid(a, "Unsupported distance metric.");
-    if (!eq(c.str(v, "dataType") catch "float32", "float32")) return invalid(a, "Only float32 is supported.");
-    if (db.get(k) != null) return conflict(a, "A vector index with this name already exists.");
+    if (!eq(metric, "cosine") and !eq(metric, "euclidean")) return invalid(a, try fmt(a, "The distance metric {s} is not supported. Supported metrics: cosine, euclidean.", .{try c.encode(a, metric)}));
+    if (db.get(bucket) == null) return missing(a, "bucket", b);
+    const k = try c.join(a, &.{ "vi", b, n });
+    if (db.get(k) != null) return conflict(a, try fmt(a, "A vector index with the name {s} already exists in the vector bucket {s}.", .{ n, b }));
     const id = try fmt(a, arn ++ "{s}/index/{s}", .{ b, n });
     var config = try c.from(a, .{ .indexName = n, .indexArn = id, .creationTime = now, .dimension = dim, .distanceMetric = metric, .dataType = "float32" });
     const keys = get(v, "nonfilterableMetadataKeys");
@@ -297,10 +312,10 @@ fn createIndex(db: *Store, a: A, k: S, b: S, n: S, v: V, now: i64) !Response {
 }
 fn put(db: *Store, a: A, prefix: S, dim: usize, v: V) !Response {
     const items = try c.array(v, "vectors");
-    if (items.len == 0) return invalid(a, "At least one vector is required.");
     for (items) |item| {
-        const name = try c.str(item, "key");
-        const size = (try floats(get(item, "data"))).len;
+        const name = c.str(item, "key") catch return invalid(a, "The vector key must not be empty.");
+        const size = (floats(get(item, "data")) catch @as([]const V, &.{})).len;
+        if (size == 0) return invalid(a, try fmt(a, "The vector {s} must provide float32 data.", .{try c.encode(a, name)}));
         if (size != dim) return invalid(a, try fmt(a, "The vector {s} has dimension {d}, but the index dimension is {d}.", .{ try c.encode(a, name), size, dim }));
         const values = try components(a, get(item, "data"), dim);
         const meta = get(item, "metadata");
@@ -310,15 +325,16 @@ fn put(db: *Store, a: A, prefix: S, dim: usize, v: V) !Response {
     }
     return c.empty();
 }
-pub fn handle(db: *Store, a: A, target: S, v: V, io: std.Io) !Response {
-    const op = Operation.of(target) orelse return fault(a, .bad_request, "UnknownOperationException", try fmt(a, "Unknown S3 Vectors operation: {s}", .{target}));
+pub fn handle(db: *Store, a: A, target: S, request: c.Request, io: std.Io) !Response {
+    const wire_target = request.header("x-amz-target");
+    const op = Operation.of(target) orelse return fault(a, .bad_request, "UnknownOperationException", try fmt(a, "Unknown S3 Vectors operation: {s}", .{if (wire_target.len > 0) wire_target else target}));
+    const v = try c.requestObject(a, request.body);
     if (op == .ListVectorBuckets) return list(db, a, op, "vb/", v);
-    const b = try c.nameOf(v, "vectorBucketName");
+    const b = text(v, "vectorBucketName");
     const bucket = try c.join(a, &.{ "vb", b });
     const now = std.Io.Timestamp.now(io, .real).toSeconds();
     if (op == .CreateVectorBucket) {
-        if (!validName(b)) return invalid(a, try fmt(a, "The vector bucket name {s} is not valid. Names must be 3 to 63 characters of letters, digits, dots, underscores or hyphens.", .{try c.encode(a, b)}));
-        if (db.get(bucket) != null) return conflict(a, try fmt(a, "A vector bucket with the name {s} already exists.", .{b}));
+        if (!validName(b)) return invalidName(a, "bucket", b);
         const id = try fmt(a, arn ++ "{s}", .{b});
         var profile = try c.from(a, .{ .vectorBucketName = b, .vectorBucketArn = id, .creationTime = now });
         const encryption = get(v, "encryptionConfiguration");
@@ -327,8 +343,20 @@ pub fn handle(db: *Store, a: A, target: S, v: V, io: std.Io) !Response {
             if (encryption != .object or (algorithm.len != 0 and !eq(algorithm, "AES256") and !eq(algorithm, "aws:kms"))) return invalid(a, try fmt(a, "The server side encryption algorithm {s} is not supported.", .{try c.encode(a, algorithm)}));
             try profile.object.put(a, "encryptionConfiguration", encryption);
         }
+        if (db.get(bucket) != null) return conflict(a, try fmt(a, "A vector bucket with the name {s} already exists.", .{b}));
         try db.saveDocument(bucket, try c.encode(a, profile));
         return json(a, .{ .vectorBucketArn = id });
+    }
+    // Match the Go handler's validation order even for absent resources.
+    switch (op) {
+        .CreateVectorIndex => return createIndex(db, a, bucket, b, v, now),
+        .PutVectors => if ((c.array(v, "vectors") catch @as([]const V, &.{})).len == 0) return invalid(a, "At least one vector is required."),
+        .DeleteVectors => if ((c.array(v, "keys") catch @as([]const V, &.{})).len == 0) return invalid(a, "At least one vector key is required."),
+        .SearchVectors => {
+            if ((floats(get(v, "queryVector")) catch @as([]const V, &.{})).len == 0) return invalid(a, "A queryVector with float32 data is required.");
+            _ = c.optionalNumber(v, "topK", 10, std.math.maxInt(i64)) catch return invalid(a, "topK must be greater than 0.");
+        },
+        else => {},
     }
     const info = db.get(bucket) orelse return missing(a, "bucket", b);
     const indices = try c.join(a, &.{ "vi", b, "" });
@@ -342,10 +370,9 @@ pub fn handle(db: *Store, a: A, target: S, v: V, io: std.Io) !Response {
         },
         else => {},
     }
-    const n = try c.nameOf(v, "indexName");
+    const n = text(v, "indexName");
     const index = try c.join(a, &.{ "vi", b, n });
     const prefix = try c.join(a, &.{ "vec", b, n, "" });
-    if (op == .CreateVectorIndex) return createIndex(db, a, index, b, n, v, now);
     const config = try c.parse(a, db.get(index) orelse return missing(a, "index", n));
     const dim = try c.number(config, "dimension", 1, 4096);
     switch (op) {
@@ -359,7 +386,6 @@ pub fn handle(db: *Store, a: A, target: S, v: V, io: std.Io) !Response {
         .PutVectors => return put(db, a, prefix, dim, v),
         .GetVectors, .DeleteVectors => {
             const keys = c.array(v, "keys") catch &.{};
-            if (op == .DeleteVectors and keys.len == 0) return invalid(a, "At least one vector key is required.");
             const projection = try Projection.of(v, op);
             var items: std.ArrayList(V) = .empty;
             for (keys) |name| {

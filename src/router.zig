@@ -9,7 +9,6 @@ const Store = c.Store;
 const eq = c.eq;
 const starts = c.starts;
 const failure = c.failure;
-const parse = c.parse;
 const jerr = c.jerr;
 
 const Request = c.Request;
@@ -79,18 +78,11 @@ fn dispatch(db: *Store, a: A, io: Io, r: Request, svc: Service, op: S) !Response
         .lambda => return @import("lambda.zig").handle(db, a, io, r),
         .sqs => return @import("sqs.zig").handle(db, a, io, r),
         .s3 => return @import("s3.zig").handle(db, a, io, r),
-        else => {},
-    }
-    const body = std.mem.trim(u8, r.body, " \t\r\n");
-    const v = if (body.len == 0) c.object() else try parse(a, body);
-    if (v != .object) return error.Invalid;
-    switch (svc) {
-        .ddb => return @import("dynamodb.zig").handle(db, a, op, v, io, !starts(r.path, "ddb/")),
-        .eventbridge => return @import("events.zig").handle(db, a, op, v, io, r),
-        .kinesis => return @import("kinesis.zig").handle(db, a, op, v, io, !starts(r.path, "kinesis/")),
-        .sfn => return @import("states.zig").handle(db, a, op, v, io, !starts(r.path, "sfn/")),
-        .s3vectors => return @import("vectors.zig").handle(db, a, op, v, io),
-        else => unreachable,
+        .ddb => return @import("dynamodb.zig").handle(db, a, op, r.body, io, !starts(r.path, "ddb/")),
+        .eventbridge => return @import("events.zig").handle(db, a, op, null, io, r),
+        .kinesis => return @import("kinesis.zig").handle(db, a, op, try c.requestObject(a, r.body), io, !starts(r.path, "kinesis/")),
+        .sfn => return @import("states.zig").handle(db, a, op, try c.requestObject(a, r.body), io, !starts(r.path, "sfn/")),
+        .s3vectors => return @import("vectors.zig").handle(db, a, op, r, io),
     }
 }
 

@@ -402,6 +402,14 @@ pub fn parse(a: A, s: S) !V {
     try checkShape(s);
     return std.json.parseFromSliceLeaky(V, a, s, .{ .allocate = .alloc_always });
 }
+pub fn requestObject(a: A, raw: S) !V {
+    const body = std.mem.trim(u8, raw, " \t\r\n");
+    if (body.len == 0) return object();
+    const v = try parse(a, body);
+    if (v != .object) return error.Invalid;
+    return v;
+}
+
 pub fn encode(a: A, v: anytype) !S {
     return std.json.Stringify.valueAlloc(a, v, .{});
 }
@@ -431,12 +439,6 @@ pub fn jerr(a: A, code: S) !Response {
     var res = try json(a, .{ .__type = code, .message = code });
     res.status = .bad_request;
     return res;
-}
-pub fn missing(a: A) !Response {
-    return jerr(a, "ResourceNotFoundException");
-}
-pub fn unknown(a: A) !Response {
-    return jerr(a, "UnknownOperationException");
 }
 pub fn empty() Response {
     return .{ .body = "{}", .mime = "application/x-amz-json-1.0" };

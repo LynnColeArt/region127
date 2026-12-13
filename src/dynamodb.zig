@@ -148,7 +148,7 @@ fn batch(db: *Store, a: A, req: V, read: bool) !Response {
 }
 
 fn transactGet(db: *Store, a: A, req: V, sdk: bool) !Response {
-    const items = try c.array(req, "TransactItems");
+    const items = c.array(req, "TransactItems") catch return error.EmptyTransaction;
     if (items.len == 0) return error.EmptyTransaction;
     if (items.len > 100) return error.InvalidTransaction;
     var seen = std.StringHashMap(void).init(a);
@@ -172,7 +172,7 @@ fn transactGet(db: *Store, a: A, req: V, sdk: bool) !Response {
 // Resolve and deduplicate the primary keys first. Each condition can then
 // see the corresponding pre-transaction item even after unrelated writes.
 fn transactWrite(db: *Store, a: A, req: V) !Response {
-    const items = try c.array(req, "TransactItems");
+    const items = c.array(req, "TransactItems") catch return error.EmptyTransaction;
     if (items.len == 0) return error.EmptyTransaction;
     if (items.len > 25) return error.InvalidTransaction;
     const Action = struct { op: Write, ref: Reference, request: V };
@@ -285,27 +285,57 @@ fn execute(db: *Store, a: A, payload: V) !Response {
     return c.json(a, .{ .Items = items });
 }
 
-fn dispatch(db: *Store, a: A, op: S, req: V, io: c.Io, sdk: bool) !Response {
+const Operation = enum {
+    ExecuteStatement,
+    CreateTable,
+    UpdateTable,
+    ListTables,
+    DescribeTable,
+    DeleteTable,
+    TagResource,
+    UntagResource,
+    ListTagsOfResource,
+    BatchGetItem,
+    BatchWriteItem,
+    GetItem,
+    PutItem,
+    UpdateItem,
+    DeleteItem,
+    TransactGetItems,
+    TransactWriteItems,
+    Query,
+    Scan,
+};
+
+fn dispatch(db: *Store, a: A, op: Operation, req: V, io: c.Io, sdk: bool) !Response {
     const capacity = c.text(req, "ReturnConsumedCapacity");
     if (capacity.len != 0 and !eq(capacity, "INDEXES") and !eq(capacity, "TOTAL") and !eq(capacity, "NONE")) return error.InvalidReturnCapacity;
-    if (eq(op, "ExecuteStatement")) return execute(db, a, req);
-    if (eq(op, "CreateTable")) return Table.create(db, a, req, io);
-    if (eq(op, "UpdateTable")) return @import("ddb_admin.zig").update(db, a, req, io);
-    if (eq(op, "ListTables")) return listTables(db, a, req);
-    if (eq(op, "DescribeTable") or eq(op, "DeleteTable")) return tableOp(db, a, req, eq(op, "DeleteTable"));
-    if (eq(op, "TagResource") or eq(op, "UntagResource") or eq(op, "ListTagsOfResource")) return tags.handle(db, a, op, req);
-    if (eq(op, "BatchGetItem") or eq(op, "BatchWriteItem")) return batch(db, a, req, eq(op, "BatchGetItem"));
-    if (eq(op, "GetItem")) return getItem(db, a, req);
-    if (eq(op, "PutItem")) return writeItem(db, a, .Put, req);
-    if (eq(op, "UpdateItem")) return writeItem(db, a, .Update, req);
-    if (eq(op, "DeleteItem")) return writeItem(db, a, .Delete, req);
-    if (eq(op, "TransactGetItems")) return transactGet(db, a, req, sdk);
-    if (eq(op, "TransactWriteItems")) return transactWrite(db, a, req);
-    if (eq(op, "Query") or eq(op, "Scan")) return query.run(db, a, try Table.load(db, a, try Table.tableName(req)), req, eq(op, "Scan"));
-    return c.unknown(a);
+    return switch (op) {
+        .ExecuteStatement => execute(db, a, req),
+        .CreateTable => Table.create(db, a, req, io),
+        .UpdateTable => @import("ddb_admin.zig").update(db, a, req, io),
+        .ListTables => listTables(db, a, req),
+        .DescribeTable, .DeleteTable => tableOp(db, a, req, op == .DeleteTable),
+        .TagResource, .UntagResource, .ListTagsOfResource => tags.handle(db, a, @tagName(op), req),
+        .BatchGetItem, .BatchWriteItem => batch(db, a, req, op == .BatchGetItem),
+        .GetItem => getItem(db, a, req),
+        .PutItem => writeItem(db, a, .Put, req),
+        .UpdateItem => writeItem(db, a, .Update, req),
+        .DeleteItem => writeItem(db, a, .Delete, req),
+        .TransactGetItems => transactGet(db, a, req, sdk),
+        .TransactWriteItems => transactWrite(db, a, req),
+        .Query, .Scan => query.run(db, a, try Table.load(db, a, try Table.tableName(req)), req, op == .Scan),
+    };
 }
-pub fn handle(db: *Store, a: A, op: S, req: V, io: c.Io, sdk: bool) !Response {
-    return dispatch(db, a, op, req, io, sdk) catch |err| switch (err) {
+pub fn handle(db: *Store, a: A, op: S, body: S, io: c.Io, sdk: bool) !Response {
+    const action = std.meta.stringToEnum(Operation, op) orelse {
+        var res = try c.json(a, .{ .__type = "UnknownOperationException" });
+        res.status = .bad_request;
+        if (!sdk) try res.add(a, "x-amzn-RequestId", try c.uuid(a, io));
+        return res;
+    };
+    const req = try c.requestObject(a, body);
+    return dispatch(db, a, action, req, io, sdk) catch |err| switch (err) {
         error.OutOfMemory, error.StoreFull => return err,
         error.InvalidArn => c.fault(a, prefix ++ "InvalidArn", "Invalid resource ARN"),
         error.MissingTable => c.fault(a, prefix ++ "ResourceNotFoundException", if (c.str(req, "TableName")) |name|

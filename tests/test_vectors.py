@@ -39,6 +39,21 @@ class Vectors(Case):
         self.call("DeleteVectorBucket", **self.bucket)
         self.fault("GetVectorBucket", "ResourceNotFoundException", 404, **self.bucket)
 
+    def test_validation_order(self):
+        # Missing bucket or index must not mask an invalid create or search.
+        for kwargs in ({"indexName": "-bad", "dimension": 2}, {"dataType": "double", "dimension": 2},
+                       {"distanceMetric": "bad", "dimension": 2}, {}):
+            self.fault("CreateVectorIndex", "ValidationException", **{**self.index, **kwargs})
+        self.fault("SearchVectors", "ValidationException", queryVector=[1, 2], topK=0, **self.index)
+        self.prepare()
+        self.fault("CreateVectorIndex", "ConflictException", 409, dimension=2, **self.index)
+        self.fault("CreateVectorBucket", "ValidationException", encryptionConfiguration={"sseAlgorithm": "other"}, **self.bucket)
+        self.fault("GetVectorIndex", "ResourceNotFoundException", 404, **self.bucket)
+        self.fault("PutVectors", "ValidationException", vectors=[dict(key="", data=[1, 0])], **self.index)
+        self.fault("PutVectors", "ValidationException", vectors=[dict(key="v", data=[])], **self.index)
+        for params in ({"segmentCount": 0}, {"segmentCount": 33}, {"segmentCount": 2}):
+            self.fault("ListVectors", "ValidationException", **self.index, **params)
+
     def test_projection_and_batch_rollback(self):
         self.prepare()
         self.fault("PutVectors", "ValidationException", vectors=[dict(key="a", data=[2, 3]),
