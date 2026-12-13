@@ -53,7 +53,7 @@ fn dispatch(db: *Store, a: A, io: Io, r: Request, svc: Service) !Response {
     if (v != .object) return error.Invalid;
     switch (svc) {
         .ddb => return @import("dynamodb.zig").handle(db, a, op, v),
-        .eventbridge => return @import("events.zig").handle(db, a, op, v),
+        .eventbridge => return @import("events.zig").handle(db, a, op, v, io, r),
         .kinesis => return @import("kinesis.zig").handle(db, a, op, v),
         .sfn => return @import("states.zig").handle(db, a, op, v, io),
         .s3vectors => return @import("vectors.zig").handle(db, a, if (op.len > 0) op else c.suffix(std.mem.trimEnd(u8, r.path, "/"), '/'), v, io),
@@ -72,6 +72,7 @@ fn route(r: Request, db: *Store, a: A, io: Io) !Response {
         error.OutOfMemory, error.StoreFull, error.Canceled => return err,
         else => switch (svc) {
             .s3, .sqs => try failure(a, .bad_request, "InvalidRequest"),
+            .eventbridge => try @import("events.zig").fault(a, "SerializationException", "Failed to parse the request body."),
             .kinesis => try @import("kinesis.zig").invalid(a, "Malformed JSON request body."),
             .sfn => try @import("states.zig").invalid(a, "Malformed JSON request body."),
             .s3vectors => try @import("vectors.zig").invalid(a, "Invalid S3 Vectors request."),
@@ -160,7 +161,7 @@ pub fn main(init: std.process.Init) !void {
     defer server.deinit(io);
     var db = Store{ .port = port };
     defer db.deinit();
-    try db.save("bus/default", "{\"Name\":\"default\",\"Arn\":\"arn:aws:events:us-east-1:000000000000:event-bus/default\"}");
+    _ = try @import("events.zig").create(&db, init.arena.allocator(), io, "default");
     db.snapshot = snapshot;
     try db.restore(io);
     var group: Io.Group = .init;
@@ -223,4 +224,6 @@ test "DynamoDB and EventBridge snapshots restore across store lifetimes" {
 
 test {
     std.testing.refAllDecls(@import("s3.zig"));
+    _ = @import("dates.zig");
+    _ = @import("event_pattern.zig");
 }

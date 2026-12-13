@@ -285,3 +285,11 @@ pub fn handle(db: *Store, a: A, io: Io, r: c.Request) !Response {
         },
     }
 }
+
+/// In-process EventBridge delivery uses the same delay and visibility state
+/// as the Query API. Missing destination queues are best-effort misses.
+pub fn deliver(db: *Store, a: A, io: Io, name: S, body: S) !void {
+    const data = db.get(try c.join(a, &.{ "queue", name })) orelse return;
+    const queue = try std.json.parseFromSliceLeaky(Queue, a, data, .{});
+    _ = try enqueue(db, a, io, name, body, &.{}, queue.delay);
+}
