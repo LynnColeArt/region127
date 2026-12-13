@@ -16,8 +16,27 @@ const base = "2015-03-31/functions";
 const mime = "application/json";
 const account = "000000000000";
 
+// Zig serializes invalid UTF-8 byte slices as arrays. A bad URL marker
+// must still produce a JSON string, as with Go's encoding/json.
+fn messageText(a: A, value: S) !S {
+    if (std.unicode.utf8ValidateSlice(value)) return value;
+    var out: std.Io.Writer.Allocating = .init(a);
+    var rest = value;
+    while (rest.len != 0) {
+        const n = std.unicode.utf8ByteSequenceLength(rest[0]) catch 0;
+        if (n != 0 and n <= rest.len and std.unicode.utf8ValidateSlice(rest[0..n])) {
+            try out.writer.writeAll(rest[0..n]);
+            rest = rest[n..];
+        } else {
+            try out.writer.writeAll(&std.unicode.replacement_character_utf8);
+            rest = rest[1..];
+        }
+    }
+    return out.written();
+}
+
 fn failure(a: A, status: std.http.Status, code: S, message: S) !Response {
-    var res = Response{ .status = status, .mime = mime, .body = try c.encode(a, .{ .Type = "User", .__type = code, .message = message }) };
+    var res = Response{ .status = status, .mime = mime, .body = try c.encode(a, .{ .Type = "User", .__type = code, .message = try messageText(a, message) }) };
     try res.add(a, "x-amzn-errortype", code);
     return res;
 }

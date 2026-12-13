@@ -53,6 +53,16 @@ fn reject(req: *std.http.Server.Request, status: std.http.Status) !void {
     try req.respond("", .{ .status = status, .keep_alive = false });
 }
 
+fn validEscapes(path: S) bool {
+    var rest = path;
+    while (std.mem.findScalar(u8, rest, '%')) |start| {
+        rest = rest[start + 1 ..];
+        if (rest.len < 2 or !std.ascii.isHex(rest[0]) or !std.ascii.isHex(rest[1])) return false;
+        rest = rest[2..];
+    }
+    return true;
+}
+
 fn serve(io: Io, db: *Store, stream: Io.net.Stream, entry: *Pool.Entry, timeout_ms: i64) !void {
     var input: [16384]u8 = undefined;
     var output: [8192]u8 = undefined;
@@ -87,7 +97,7 @@ fn serve(io: Io, db: *Store, stream: Io.net.Stream, entry: *Pool.Entry, timeout_
         var url = std.mem.splitScalar(u8, req.head.target, '?');
         const raw = url.first();
         for (req.head.target) |ch| if (ch <= 32 or ch == 127) return reject(&req, .bad_request);
-        if (!starts(raw, "/")) return reject(&req, .bad_request);
+        if (!starts(raw, "/") or !validEscapes(raw)) return reject(&req, .bad_request);
         if (req.head.expect) |expect| {
             if (!eq(expect, "100-continue")) return reject(&req, .expectation_failed);
         }

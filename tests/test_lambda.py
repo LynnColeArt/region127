@@ -93,7 +93,7 @@ class Lambda(Case):
         final = json.loads(self.request("GET", BASE + "?Marker=b")[1])
         self.assertEqual([v["FunctionName"] for v in final["Functions"]], ["c"])
         self.assertNotIn("NextMarker", final)
-        for query in ("?MaxItems=-1", "?MaxItems=10001", "?MaxItems=abc", "?Marker=gone"):
+        for query in ("?MaxItems=-1", "?MaxItems=10001", "?MaxItems=abc", "?Marker=gone", "?Marker=%FF%C3%A9%F0"):
             self.fault_request("GET", BASE + query, 400, "InvalidParameterValueException")
         self.fault_request("GET", BASE + "/c/invocations", 405, "MethodNotAllowedException")
         self.fault_request("GET", BASE + "/c/unknown", 404, "ResourceNotFoundException")
