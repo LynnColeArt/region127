@@ -226,4 +226,6 @@ test {
     std.testing.refAllDecls(@import("s3.zig"));
     _ = @import("dates.zig");
     _ = @import("event_pattern.zig");
+    _ = @import("ddb_condition.zig");
+    _ = @import("ddb_update.zig");
 }
