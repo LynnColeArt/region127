@@ -116,6 +116,6 @@ python3 -m venv /tmp/flocizig-sdk
 /tmp/flocizig-sdk/bin/python tests/check.py --mode both --go ../flocigo --sdk --go-sdk
 ```
 
-The three optional switches work independently. `--go` builds the committed Go revision in a temporary directory, runs its tests, checks both servers against the [same fixtures](tests/parity.py) and verifies migration. It also generates fresh reference data for the embedded error catalog test, which is skipped without the Go checkout. The SDK tests use local fixture credentials. See [testing results and boundaries](PARITY.md) before relying on a particular service.
+The three optional switches work independently. `--go` builds the committed Go revision in a temporary directory, runs its tests, checks both servers against the [same fixtures](tests/parity.py) and verifies migration. A [second suite](tests/edge_cases.py) compares individual requests and requires specific answers from each build for known differences. The runner also generates fresh reference data for the embedded error catalog test, which is skipped without the Go checkout. The SDK tests use local fixture credentials. See [testing results and boundaries](PARITY.md) before relying on a particular service.
 
 For performance measurements, follow [the reproduction instructions](BENCHMARKS.md#reproduce). The benchmark builds committed copies of all three projects and checks each measured workload.

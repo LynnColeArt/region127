@@ -24,6 +24,22 @@ The same **56 scenarios** produced **758 matched responses from each server** pe
 - Other payloads compare by byte length and SHA-256. For Lambda output containing the generated request ID, the fixture checks the actual value before normalization. Timeout log text can vary by host.
 - Transport headers such as `Date` and `Content-Length` are excluded from the cross-server comparison. [Transport tests](tests/transport.py) separately cover byte framing, pipelining, keep-alive, deadlines and invalid requests. Concurrent completions can arrive in a different order, so the comparison uses counts of records per test.
 
+## Additional paired requests
+
+The [edge cases](tests/edge_cases.py) exercise all eight services in a separate set of processes. They include unusual object keys, range limits, queue attributes, iterator types, event filters, vector projections, function metadata and workflow branches. This run checks each request against its counterpart in sequence. Some requests also occur in the shared scenarios.
+
+Of **626 responses per server**, **608 matched** under the same normalization. For the other **18**, the test requires the following specific status and decoded body from each implementation. These differences are all in DynamoDB. None is counted as an equal response.
+
+| Cases | Operation | Flocigo | Flocizig |
+| ---: | --- | --- | --- |
+| 3 | GetItem on list or map paths | Omits nested fields | Returns selected nested values |
+| 2 | PutItem with a nested existence condition | ConditionalCheckFailedException | Recognizes existing nested fields |
+| 5 | PutItem with a malformed non-key attribute | Accepts the item | Rejects an invalid number, duplicate numeric or string set, false NULL marker or malformed binary |
+| 5 | UpdateItem with `SET title = pk` and different return modes | Syntax error | Copies the attribute and returns the requested fields |
+| 3 | TransactGetItems with a projection and a missing item | HTTP 500 | Returns the projection and an empty entry for the missing item |
+
+Together the suites compare **1,384 HTTP responses per server per build mode**. **1,366** match and **18** have explicit differing expectations. These counts describe the selected fixtures. They do not estimate the probability of compatibility with an arbitrary AWS application.
+
 ## SDK and Flocigo routes
 
 The SDK examples in [Python](tests/sdk.py) and [Go](tests/go-sdk/sdk_test.go) use explicit local endpoints, test credentials and the SDKs' own request signing. Use the root or the SDK paths from [the README](README.md#run-locally) when a client expects AWS shapes.
@@ -68,12 +84,13 @@ The [embedded error catalog](src/errmap.zig) provides 108 canonical codes. Its f
 
 ## Verification
 
-The [test runner](tests/check.py) combines the following checks for each Zig build. The counts below apply to each build separately. The 758 HTTP comparisons are part of the shared scenarios.
+The [test runner](tests/check.py) combines the following checks for each Zig build. The counts below apply to each build separately. The HTTP response counts above are included in the two comparison groups.
 
 | Group | Tests |
 | --- | ---: |
 | Zig unit and ownership checks | 41 |
 | Shared scenarios against Zig and Go | 56 |
+| Paired edge cases, one group per service | 8 |
 | Snapshot conversion | 3 |
 | HTTP smoke | 14 |
 | Input and storage safety | 4 |
@@ -83,7 +100,7 @@ The [test runner](tests/check.py) combines the following checks for each Zig bui
 | Additional DynamoDB and SQS operations | 10 |
 | boto3 | 15 |
 | AWS SDK for Go v2 | 8 |
-| **Total per mode** | **183** |
+| **Total per mode** | **191** |
 
 Unit tests run with Zig's leak-checking allocator, inject allocation failures into store mutations and exercise cross-request data lifetimes. Eight [allocation failure tests](src/allocation_test.zig) fail each allocation in turn during a representative request to each service and check that the original state remains readable afterwards. Integration tests check rollback on snapshot failure, simultaneous transaction readers, overwrites during response transmission, hostile ZIP paths, runtime timeouts, oversized bodies and malformed requests. These checks sample many inputs. They cannot establish equivalence for every request, timing or failure mode.
 

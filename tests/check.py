@@ -90,6 +90,7 @@ def main():
             run("zig", "build", optimize)
             if go:
                 run(sys.executable, "tests/parity.py", go, "--zig", DEFAULT)
+                run(sys.executable, "tests/edge_cases.py", go, "--zig", DEFAULT)
                 run("zig", "build", "migration-tool", optimize)
                 run(sys.executable, "tests/migration.py", go)
             else:
