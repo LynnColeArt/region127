@@ -85,6 +85,31 @@ class Vectors(Case):
         self.assertEqual(search(filter={"tag": "missing"}), {"distances": [], "vectors": []})
         self.fault("SearchVectors", "ValidationException", queryVector=[0], **self.index)
 
+    def test_decode_before_lookup_and_rollback(self):
+        for op, fields in [
+            ("CreateVectorBucket", {"vectorBucketName": 3}),
+            ("CreateVectorBucket", {"tags": {"color": 7}}),
+            ("CreateVectorBucket", {"encryptionConfiguration": {"sseAlgorithm": 123}}),
+            ("CreateVectorIndex", {"dimension": 2.5}),
+            ("GetVectors", {"keys": [1]}), ("ListVectors", {"maxResults": "2"}),
+            ("GetVectors", {"returnData": 1}), ("SearchVectors", {"topK": 2.5}),
+            ("QueryVectors", {"topK": "2"}), ("PutVectors", {"vectors": [3]}),
+            ("PutVectors", {"vectors": [{"key": "bad", "metadata": []}]}),
+        ]:
+            err = self.fault(op, "ValidationException", **fields)
+            self.assertIn("cannot unmarshal", err["message"])
+        self.prepare()
+        args = dict(self.index, queryVector={"float32": [1, 0]}, returnDistance=True)
+        result = self.call("QueryVectors", **args, topK=None)
+        self.assertEqual(len(result["distances"]), 4)
+        self.assertNotIn("distance", result["vectors"][0])
+        for wrong in ({"wrong": [0, 0]}, [0, "not a coordinate"], [1e100, 1]):
+            self.fault("PutVectors", "ValidationException", vectors=[
+                dict(key="b", data=[2, 2]), dict(key="other", data=wrong)], **self.index)
+            self.fault("SearchVectors", "ValidationException", queryVector=wrong, **self.index)
+        result = self.call("GetVectors", keys=["b", "other"], returnData=True, **self.index)
+        self.assertEqual([item["data"] for item in result["vectors"]], [{"float32": [0, 1]}])
+
     def test_euclidean_alias(self):
         self.prepare("euclidean")
         result = self.call("QueryVectors", queryVector={"float32": [3, 4]}, topK=4, **self.index)

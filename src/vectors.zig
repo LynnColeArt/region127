@@ -13,32 +13,8 @@ const text = c.text;
 const get = c.get;
 const json = c.json;
 const arn = "arn:aws:s3vectors:us-east-1:123456789012:bucket/";
-const Operation = enum {
-    CreateVectorBucket,
-    GetVectorBucket,
-    DeleteVectorBucket,
-    ListVectorBuckets,
-    CreateVectorIndex,
-    GetVectorIndex,
-    DeleteVectorIndex,
-    ListVectorIndexes,
-    PutVectors,
-    GetVectors,
-    DeleteVectors,
-    ListVectors,
-    SearchVectors,
-    fn of(name: S) ?Operation {
-        inline for (std.meta.fields(Operation)) |field| {
-            if (std.ascii.eqlIgnoreCase(name, field.name)) return @enumFromInt(field.value);
-        }
-        if (std.ascii.eqlIgnoreCase(name, "QueryVectors")) return .SearchVectors;
-        if (eq(name, "CreateIndex")) return .CreateVectorIndex;
-        if (eq(name, "GetIndex")) return .GetVectorIndex;
-        if (eq(name, "DeleteIndex")) return .DeleteVectorIndex;
-        if (eq(name, "ListIndexes")) return .ListVectorIndexes;
-        return null;
-    }
-};
+const input = @import("vector_input.zig");
+const Operation = input.Operation;
 fn fault(a: A, status: std.http.Status, code: S, message: S) !Response {
     var res = try c.fault(a, code, message);
     res.status = status;
@@ -193,7 +169,7 @@ fn search(db: *Store, a: A, prefix: S, dim: usize, config: V, v: V, sdk: bool) !
     const size = (try floats(get(v, "queryVector"))).len;
     if (size != dim) return invalid(a, try fmt(a, "The query vector dimension {d} does not match the index dimension {d}.", .{ size, dim }));
     const query = try components(a, get(v, "queryVector"), dim);
-    const top = try c.optionalNumber(v, "topK", 10, std.math.maxInt(i64));
+    const top = if (get(v, "topK") == .null) 10 else try c.number(v, "topK", 1, std.math.maxInt(i64));
     const cosine = eq(text(config, "distanceMetric"), "cosine");
     const filter = get(v, "filter");
     var ranked: std.PriorityQueue(Match, void, Match.worstFirst) = .empty;
@@ -329,6 +305,7 @@ pub fn handle(db: *Store, a: A, target: S, request: c.Request, io: std.Io) !Resp
     const wire_target = request.header("x-amz-target");
     const op = Operation.of(target) orelse return fault(a, .bad_request, "UnknownOperationException", try fmt(a, "Unknown S3 Vectors operation: {s}", .{if (wire_target.len > 0) wire_target else target}));
     const v = try c.requestObject(a, request.body);
+    if (try input.issue(a, op, v)) |reason| return invalid(a, reason);
     if (op == .ListVectorBuckets) return list(db, a, op, "vb/", v);
     const b = text(v, "vectorBucketName");
     const bucket = try c.join(a, &.{ "vb", b });
@@ -354,7 +331,7 @@ pub fn handle(db: *Store, a: A, target: S, request: c.Request, io: std.Io) !Resp
         .DeleteVectors => if ((c.array(v, "keys") catch @as([]const V, &.{})).len == 0) return invalid(a, "At least one vector key is required."),
         .SearchVectors => {
             if ((floats(get(v, "queryVector")) catch @as([]const V, &.{})).len == 0) return invalid(a, "A queryVector with float32 data is required.");
-            _ = c.optionalNumber(v, "topK", 10, std.math.maxInt(i64)) catch return invalid(a, "topK must be greater than 0.");
+            if (get(v, "topK") != .null) _ = c.number(v, "topK", 1, std.math.maxInt(i64)) catch return invalid(a, "topK must be greater than 0.");
         },
         else => {},
     }
@@ -395,7 +372,7 @@ pub fn handle(db: *Store, a: A, target: S, request: c.Request, io: std.Io) !Resp
             }
             return if (op == .DeleteVectors) c.empty() else json(a, .{ .vectors = items.items });
         },
-        .SearchVectors => return search(db, a, prefix, dim, config, v, eq(target, "QueryVectors")),
+        .SearchVectors => return search(db, a, prefix, dim, config, v, eq(target, "QueryVectors") and !eq(request.path, "s3vectors/")),
         else => unreachable,
     }
 }
