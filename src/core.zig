@@ -42,6 +42,9 @@ pub const Response = struct {
 pub const Entry = struct {
     data: S,
     mime: S,
+    // The vector index owns typed coordinates alongside the metadata. The
+    // same journal and byte budget cover both parts of an update.
+    coordinates: []const f32 = &.{},
     modified_ms: i64 = 0,
     tag: [40]u8 = undefined,
     len: usize = 0,
@@ -53,7 +56,11 @@ pub const Entry = struct {
     pub fn etag(self: *const Entry) S {
         return self.tag[0..self.len];
     }
+    fn bytes(self: Entry) usize {
+        return self.data.len + self.mime.len + self.coordinates.len * @sizeOf(f32);
+    }
     fn free(self: Entry, owner: A) void {
+        owner.free(self.coordinates);
         owner.free(self.data);
         owner.free(self.mime);
     }
@@ -234,30 +241,47 @@ pub const Store = struct {
         self.map.deinit();
     }
     pub fn put(self: *Store, k: S, d: S, mime: S) !void {
-        const existing = self.map.get(k);
-        const prior = if (existing) |old| k.len + old.data.len + old.mime.len else 0;
-        const total = self.retained - prior + k.len + d.len + mime.len;
+        try self.storeEntry(k, d, mime, &.{});
+    }
+    pub fn saveVector(self: *Store, k: S, metadata: S, values: []const f32) !void {
+        try checkShape(metadata);
+        try self.storeEntry(k, metadata, "", values);
+    }
+    fn storeEntry(self: *Store, k: S, d: S, mime: S, values: []const f32) !void {
+        const existing = self.map.getEntry(k);
+        const prior = if (existing) |old| k.len + old.value_ptr.bytes() else 0;
+        const total = self.retained - prior + k.len + d.len + mime.len + values.len * @sizeOf(f32);
         if (total > 512 * 1024 * 1024 or (existing == null and self.map.count() >= 100000)) return error.StoreFull;
+        try self.reserveChange();
         const owner = self.map.allocator;
         const data = try owner.dupe(u8, d);
         errdefer owner.free(data);
         const typ = try owner.dupe(u8, mime);
         errdefer owner.free(typ);
-        const key = try owner.dupe(u8, k);
-        errdefer owner.free(key);
-        var hash: [16]u8 = undefined;
-        if (starts(k, "s3/") or starts(k, "part/")) std.crypto.hash.Md5.hash(d, &hash, .{}) else hash = @splat(0);
-        try self.reserveChange();
-        const r = try self.map.getOrPut(key);
-        if (r.found_existing) {
-            owner.free(key);
-            if (self.journal) |*log| log.changes.appendAssumeCapacity(.{ .replaced = .{ .key = r.key_ptr.*, .old = r.value_ptr.* } }) else r.value_ptr.free(owner);
-        } else if (self.journal) |*log| log.changes.appendAssumeCapacity(.{ .inserted = key });
-        // k may point inside the displaced value. The map owns its key.
-        if (self.snapshot != null and persistent(r.key_ptr.*)) self.dirty = true;
+        const coords = try owner.dupe(f32, values);
+        errdefer owner.free(coords);
+        var entry = Entry{ .data = data, .mime = typ, .coordinates = coords };
+        if (starts(k, "s3/") or starts(k, "part/")) {
+            var hash: [16]u8 = undefined;
+            std.crypto.hash.Md5.hash(d, &hash, .{});
+            try entry.setTag(&("\"".* ++ std.fmt.bytesToHex(hash, .lower) ++ "\"".*));
+        }
+        // k may point inside a displaced value. Finish inspecting it before
+        // releasing the previous entry, and reuse the map's existing key.
+        const durable = self.snapshot != null and persistent(k);
+        if (existing) |old| {
+            if (self.journal) |*log| {
+                log.changes.appendAssumeCapacity(.{ .replaced = .{ .key = old.key_ptr.*, .old = old.value_ptr.* } });
+            } else old.value_ptr.free(owner);
+            old.value_ptr.* = entry;
+        } else {
+            const key = try owner.dupe(u8, k);
+            errdefer owner.free(key);
+            try self.map.putNoClobber(key, entry);
+            if (self.journal) |*log| log.changes.appendAssumeCapacity(.{ .inserted = key });
+        }
+        if (durable) self.dirty = true;
         self.retained = total;
-        r.value_ptr.* = .{ .data = data, .mime = typ };
-        r.value_ptr.setTag(&("\"".* ++ std.fmt.bytesToHex(hash, .lower) ++ "\"".*)) catch unreachable;
     }
     // Use this when nesting or merging user documents. A successful write
     // must stay within the same shape limits the read path enforces.
@@ -275,7 +299,7 @@ pub const Store = struct {
         try self.reserveChange();
         if (self.map.fetchRemove(k)) |old| {
             if (self.snapshot != null and persistent(k)) self.dirty = true;
-            self.retained -= old.key.len + old.value.data.len + old.value.mime.len;
+            self.retained -= old.key.len + old.value.bytes();
             if (self.journal) |*log| log.changes.appendAssumeCapacity(.{ .removed = .{ .key = old.key, .old = old.value } }) else {
                 self.map.allocator.free(old.key);
                 old.value.free(self.map.allocator);
@@ -555,6 +579,9 @@ fn allocationTrial(owner: A) !void {
                 try store.save(try std.fmt.bufPrint(&buf, "item/{d}", .{i}), "data");
             }
             try store.remove("item/3");
+            try store.saveVector("vec/demo/one", "{}", &.{ 0, -1, 1 });
+            try store.saveVector("vec/demo/one", "{}", &.{ 1, 2, 3 });
+            try store.remove("vec/demo/one");
         }
     };
     changes.apply(&db) catch |err| {

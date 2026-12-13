@@ -1,5 +1,5 @@
 //! S3 Vectors. Vectors are rounded to float32 on ingestion and compared
-//! using float64 accumulators. Search only retains scores and map keys.
+//! using float64 accumulators. Search retains at most topK scores and keys.
 const std = @import("std");
 const c = @import("core.zig");
 const A = c.A;
@@ -175,9 +175,9 @@ const Projection = struct {
     fn of(v: V, op: Operation) !Projection {
         return .{ .data = op != .SearchVectors and try option(v, "returnData", false), .metadata = try option(v, "returnMetadata", op != .ListVectors) };
     }
-    fn read(self: Projection, a: A, raw: S) !V {
-        var obj = try c.parse(a, raw);
-        if (!self.data) _ = obj.object.swapRemove("data");
+    fn read(self: Projection, a: A, entry: c.Entry) !V {
+        var obj = try c.parse(a, entry.data);
+        if (self.data) try obj.object.put(a, "data", try c.from(a, .{ .float32 = entry.coordinates }));
         if (!self.metadata) _ = obj.object.swapRemove("metadata");
         return obj;
     }
@@ -185,8 +185,8 @@ const Projection = struct {
 const Match = struct {
     key: S,
     score: f64,
-    fn less(_: void, x: Match, y: Match) bool {
-        return if (x.score == y.score) std.mem.lessThan(u8, x.key, y.key) else x.score < y.score;
+    fn worstFirst(_: void, x: Match, y: Match) std.math.Order {
+        return if (x.score == y.score) std.mem.order(u8, y.key, x.key) else std.math.order(y.score, x.score);
     }
 };
 fn search(db: *Store, a: A, prefix: S, dim: usize, config: V, v: V, sdk: bool) !Response {
@@ -196,7 +196,7 @@ fn search(db: *Store, a: A, prefix: S, dim: usize, config: V, v: V, sdk: bool) !
     const top = try c.optionalNumber(v, "topK", 10, std.math.maxInt(i64));
     const cosine = eq(text(config, "distanceMetric"), "cosine");
     const filter = get(v, "filter");
-    var ranked: std.ArrayList(Match) = .empty;
+    var ranked: std.PriorityQueue(Match, void, Match.worstFirst) = .empty;
     var scratch = std.heap.ArenaAllocator.init(c.heap);
     defer scratch.deinit();
     const alloc = scratch.allocator();
@@ -204,20 +204,31 @@ fn search(db: *Store, a: A, prefix: S, dim: usize, config: V, v: V, sdk: bool) !
     while (it.next()) |e| {
         const key = e.key_ptr.*;
         if (!c.starts(key, prefix)) continue;
-        defer _ = scratch.reset(.{ .retain_with_limit = 131072 });
-        const item = try c.parse(alloc, e.value_ptr.data);
-        if (!matches(filter, get(item, "metadata"))) continue;
-        const data = try components(alloc, get(item, "data"), dim);
-        try ranked.append(a, .{ .key = key, .score = distance(query, data, cosine) });
+        if (filter == .object and filter.object.count() != 0) {
+            defer _ = scratch.reset(.{ .retain_with_limit = 131072 });
+            const item = try c.parse(alloc, e.value_ptr.data);
+            if (!matches(filter, get(item, "metadata"))) continue;
+        }
+        const data = e.value_ptr.coordinates;
+        if (data.len != dim) return error.Invalid;
+        const hit = Match{ .key = key, .score = distance(query, data, cosine) };
+        if (ranked.count() == top) {
+            if (Match.worstFirst({}, hit, ranked.peek().?) != .gt) continue;
+            _ = ranked.pop();
+        }
+        try ranked.push(a, hit);
     }
-    std.mem.sort(Match, ranked.items, {}, Match.less);
-    const len = @min(top, ranked.items.len);
+    const len = ranked.count();
     const projection = try Projection.of(v, .SearchVectors);
     const items = try a.alloc(V, len);
     const scores = try a.alloc(f64, len);
-    for (ranked.items[0..len], items, scores) |hit, *item, *score| {
-        score.* = hit.score;
-        item.* = try projection.read(a, db.get(hit.key).?);
+    // Pop the worst match first and fill the output from the back.
+    var remaining = len;
+    while (ranked.pop()) |hit| {
+        remaining -= 1;
+        scores[remaining] = hit.score;
+        const item = &items[remaining];
+        item.* = try projection.read(a, db.map.get(hit.key).?);
         if (sdk and c.boolean(v, "returnDistance")) try item.object.put(a, "distance", .{ .float = hit.score });
     }
     return c.toJson(a, .{ .vectors = items, .distances = if (try option(v, "returnDistance", true)) scores else null });
@@ -251,8 +262,8 @@ fn list(db: *Store, a: A, op: Operation, prefix: S, v: V) !Response {
             break;
         }
         last = name;
-        const data = db.get(k).?;
-        var item = if (op == .ListVectors) try projection.read(a, data) else try c.parse(a, data);
+        const entry = db.map.get(k).?;
+        var item = if (op == .ListVectors) try projection.read(a, entry) else try c.parse(a, entry.data);
         if (op == .ListVectorBuckets) {
             _ = item.object.swapRemove("encryptionConfiguration");
             try item.object.put(a, "region", c.string("us-east-1"));
@@ -294,8 +305,8 @@ fn put(db: *Store, a: A, prefix: S, dim: usize, v: V) !Response {
         const values = try components(a, get(item, "data"), dim);
         const meta = get(item, "metadata");
         if (meta != .null and meta != .object) return error.Invalid;
-        const data = try std.json.Stringify.valueAlloc(a, .{ .key = name, .data = .{ .float32 = values }, .metadata = if (meta == .object and meta.object.count() != 0) meta else null }, .{ .emit_null_optional_fields = false });
-        try db.save(try std.mem.concat(a, u8, &.{ prefix, name }), data);
+        const data = try std.json.Stringify.valueAlloc(a, .{ .key = name, .metadata = if (meta == .object and meta.object.count() != 0) meta else null }, .{ .emit_null_optional_fields = false });
+        try db.saveVector(try std.mem.concat(a, u8, &.{ prefix, name }), data, values);
     }
     return c.empty();
 }
@@ -316,7 +327,7 @@ pub fn handle(db: *Store, a: A, target: S, v: V, io: std.Io) !Response {
             if (encryption != .object or (algorithm.len != 0 and !eq(algorithm, "AES256") and !eq(algorithm, "aws:kms"))) return invalid(a, try fmt(a, "The server side encryption algorithm {s} is not supported.", .{try c.encode(a, algorithm)}));
             try profile.object.put(a, "encryptionConfiguration", encryption);
         }
-        try db.save(bucket, try c.encode(a, profile));
+        try db.saveDocument(bucket, try c.encode(a, profile));
         return json(a, .{ .vectorBucketArn = id });
     }
     const info = db.get(bucket) orelse return missing(a, "bucket", b);
@@ -354,7 +365,7 @@ pub fn handle(db: *Store, a: A, target: S, v: V, io: std.Io) !Response {
             for (keys) |name| {
                 if (name != .string) return error.Invalid;
                 const k = try std.mem.concat(a, u8, &.{ prefix, name.string });
-                if (op == .DeleteVectors) try db.remove(k) else if (db.get(k)) |data| try items.append(a, try projection.read(a, data));
+                if (op == .DeleteVectors) try db.remove(k) else if (db.map.get(k)) |entry| try items.append(a, try projection.read(a, entry));
             }
             return if (op == .DeleteVectors) c.empty() else json(a, .{ .vectors = items.items });
         },

@@ -75,3 +75,32 @@ class Vectors(Case):
         result = self.call("QueryVectors", queryVector={"float32": [3, 4]}, topK=4, **self.index)
         self.assertAlmostEqual(result["distances"][-1], 5)
         self.assertEqual(result["vectors"][0]["key"], "b")
+
+    def test_ranked_selection_with_ties_and_replacements(self):
+        import math
+        import random
+        rng = random.Random(131)
+        self.call("CreateVectorBucket", **self.bucket)
+        self.call("CreateVectorIndex", dimension=2, distanceMetric="euclidean", **self.index)
+        points = {f"item-{n:02d}": [rng.randrange(-3, 4), rng.randrange(-3, 4)] for n in range(64)}
+
+        def put(names):
+            vectors = [dict(key=name, data=points[name], metadata={"group": int(name[-1]) % 2})
+                       for name in names]
+            self.call("PutVectors", vectors=vectors, **self.index)
+
+        put(points)
+        points["item-04"] = [2, -3]
+        put(["item-04"])
+        del points["item-32"]
+        self.call("DeleteVectors", keys=["item-32"], **self.index)
+        for k in (1, 5, 16, 80):
+            for group in (None, 0):
+                rows = sorted((math.dist([2, -3], point), key) for key, point in points.items()
+                              if group is None or int(key[-1]) % 2 == group)[:k]
+                opts = {} if group is None else {"filter": {"term": {"group": group}}}
+                result = self.call("SearchVectors", queryVector=[2, -3], topK=k, **self.index, **opts)
+                self.assertEqual([v["key"] for v in result["vectors"]], [key for _, key in rows])
+                self.assertEqual(len(result["distances"]), len(rows))
+                for (expected, _), got in zip(rows, result["distances"]):
+                    self.assertAlmostEqual(expected, got, places=5)
