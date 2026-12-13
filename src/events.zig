@@ -130,7 +130,7 @@ fn putRule(db: *Store, a: A, v: V, bus: S, k: S) !Response {
     try db.save(k, try c.encode(a, rule));
     return json(a, .{ .RuleArn = id });
 }
-fn testPattern(a: A, v: V) !Response {
+fn testPattern(a: A, v: V, sdk: bool) !Response {
     const filter = text(v, "EventPattern");
     const event = text(v, "Event");
     if (filter.len == 0 or event.len == 0) return targets.fault(a, "ValidationException", "EventPattern and Event are required.");
@@ -138,7 +138,8 @@ fn testPattern(a: A, v: V) !Response {
     if (try pattern.issue(a, doc)) |reason| return targets.fault(a, "InvalidEventPatternException", try fmt(a, "Event pattern is not valid. Reason: {s}", .{reason}));
     const obj = c.parse(a, event) catch return targets.fault(a, "ValidationException", "Event must be a valid JSON object.");
     if (obj != .object) return targets.fault(a, "ValidationException", "Event must be a valid JSON object.");
-    return json(a, .{ .Event = pattern.matches(doc, obj) });
+    const matched = pattern.matches(doc, obj);
+    return if (sdk) json(a, .{ .Result = matched }) else json(a, .{ .Event = matched });
 }
 const Result = struct { EventId: ?S = null, ErrorCode: ?S = null, ErrorMessage: ?S = null };
 fn ingest(db: *Store, a: A, io: Io, entry: V, timestamp: S) !Result {
@@ -184,7 +185,7 @@ pub fn handle(db: *Store, a: A, target: S, v: V, io: Io, r: c.Request) !Response
     if (r.method != .POST) return fault(a, "UnsupportedOperationException", "Only HTTP POST is supported.");
     if (target.len == 0) return fault(a, "MissingActionException", "Request is missing the X-Amz-Target header.");
     const op = std.meta.stringToEnum(Op, target) orelse return fault(a, "UnknownOperationException", "");
-    var response = try invoke(db, a, op, v, io);
+    var response = try invoke(db, a, op, v, io, !c.starts(r.path, "eventbridge/"));
     switch (op) {
         .PutTargets, .RemoveTargets, .ListTargetsByRule, .PutEvents, .TestEventPattern => response.mime = c.json11,
         else => {
@@ -194,11 +195,11 @@ pub fn handle(db: *Store, a: A, target: S, v: V, io: Io, r: c.Request) !Response
     }
     return response;
 }
-fn invoke(db: *Store, a: A, op: Op, v: V, io: Io) !Response {
+fn invoke(db: *Store, a: A, op: Op, v: V, io: Io, sdk: bool) !Response {
     switch (op) {
         .ListEventBuses => return list(db, a, v, "bus/", true),
         .CreateEventBus => return create(db, a, io, text(v, "Name")),
-        .TestEventPattern => return testPattern(a, v),
+        .TestEventPattern => return testPattern(a, v, sdk),
         .PutEvents => return putEvents(db, a, io, v),
         else => {},
     }

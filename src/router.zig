@@ -66,8 +66,8 @@ fn dispatch(db: *Store, a: A, io: Io, r: Request, svc: Service) !Response {
     switch (svc) {
         .ddb => return @import("dynamodb.zig").handle(db, a, op, v, io, !starts(r.path, "ddb/")),
         .eventbridge => return @import("events.zig").handle(db, a, op, v, io, r),
-        .kinesis => return @import("kinesis.zig").handle(db, a, op, v, !starts(r.path, "kinesis/")),
-        .sfn => return @import("states.zig").handle(db, a, op, v, io),
+        .kinesis => return @import("kinesis.zig").handle(db, a, op, v, io, !starts(r.path, "kinesis/")),
+        .sfn => return @import("states.zig").handle(db, a, op, v, io, !starts(r.path, "sfn/")),
         .s3vectors => return @import("vectors.zig").handle(db, a, if (op.len > 0) op else c.suffix(std.mem.trimEnd(u8, r.path, "/"), '/'), v, io),
         else => unreachable,
     }

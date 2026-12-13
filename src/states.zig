@@ -45,7 +45,7 @@ fn create(db: *Store, a: A, v: V, io: Io) !Response {
     if (db.get(key) != null) return c.fault(a, errorPrefix ++ "ConflictException", try fmt(a, "State Machine {s} already exists.", .{n}));
     const arn = try fmt(a, arnPrefix ++ "stateMachine:{s}", .{n});
     const created = now(io);
-    try db.saveDocument(key, try c.encode(a, .{ .name = n, .stateMachineArn = arn, .description = text(v, "description"), .definition = doc, .roleArn = "", .creationDate = created }));
+    try db.saveDocument(key, try c.encode(a, .{ .name = n, .stateMachineArn = arn, .description = text(v, "description"), .definition = doc, .roleArn = text(v, "roleArn"), .type = c.str(v, "type") catch "STANDARD", .creationDate = created }));
     return json(a, .{ .stateMachineArn = arn, .creationDate = created });
 }
 
@@ -111,19 +111,35 @@ fn execute(db: *Store, a: A, io: Io, definition: V, input: S) !Outcome {
     }
     return .{ .status = "FAILED", .output = "execution step limit exhausted" };
 }
-fn start(db: *Store, a: A, v: V, machine: V, io: Io) !Response {
+fn start(db: *Store, a: A, v: V, machine: V, io: Io, sdk: bool) !Response {
     const arn = text(v, "stateMachineArn");
     const n = c.str(v, "name") catch try fmt(a, "exec-{s}", .{try c.uuid(a, io)});
-    const id = try fmt(a, arnPrefix ++ "execution:{s}:{s}", .{ arn, n });
+    const id = try fmt(a, arnPrefix ++ "execution:{s}:{s}", .{ if (sdk) text(machine, "name") else arn, n });
     const input = text(v, "input");
     const started = now(io);
     const result = try execute(db, a, io, c.get(machine, "definition"), input);
     const entry = .{ .executionArn = id, .stateMachineArn = text(machine, "stateMachineArn"), .name = n, .status = result.status, .input = input, .output = result.output, .startDate = started, .endDate = result.end };
-    try db.save(try c.join(a, &.{ "exec", n }), try c.encode(a, entry));
+    try db.save(try c.join(a, &.{ "exec", if (sdk) id else n }), try c.encode(a, entry));
     return json(a, .{ .executionArn = id, .startDate = started });
 }
 
-pub fn handle(db: *Store, a: A, target: S, v: V, io: Io) !Response {
+// Keep the original Go representation on /sfn/. SDK endpoints use text
+// definitions, stopDate, and the SDK's named failure fields.
+fn executionView(a: A, ex: *V, summary: bool) !void {
+    if (ex.* != .object) return error.Invalid;
+    if (ex.object.fetchSwapRemove("endDate")) |end| {
+        if (end.value != .null) try ex.object.put(a, "stopDate", end.value);
+    }
+    if (!summary and eq(text(ex.*, "status"), "FAILED")) {
+        const output = text(ex.*, "output");
+        const details = c.parse(a, output) catch V.null;
+        try ex.object.put(a, "error", c.string(c.str(details, "Error") catch "States.Runtime"));
+        try ex.object.put(a, "cause", c.string(c.str(details, "Cause") catch output));
+        _ = ex.object.swapRemove("output");
+    }
+}
+
+pub fn handle(db: *Store, a: A, target: S, v: V, io: Io, sdk: bool) !Response {
     if (target.len == 0) return invalid(a, "X-Amz-Target header is required.");
     const op = std.meta.stringToEnum(Operation, target) orelse return invalid(a, try fmt(a, "Unknown target {s}.", .{target}));
     const arn = text(v, "stateMachineArn");
@@ -133,8 +149,10 @@ pub fn handle(db: *Store, a: A, target: S, v: V, io: Io) !Response {
         .ListStateMachines => {
             const machines = try c.list(db, a, "machine/");
             for (machines) |*machine| {
+                if (!sdk) _ = machine.object.swapRemove("type");
                 for ([_]S{ "description", "definition", "roleArn" }) |name| _ = machine.object.swapRemove(name);
             }
+            if (sdk) return json(a, .{ .stateMachines = machines });
             return json(a, .{ .stateMachines = machines, .nextToken = "" });
         },
         .ListExecutions => {
@@ -144,15 +162,26 @@ pub fn handle(db: *Store, a: A, target: S, v: V, io: Io) !Response {
                 var summary = ex;
                 _ = summary.object.swapRemove("input");
                 _ = summary.object.swapRemove("output");
+                if (sdk) {
+                    const filter = text(v, "statusFilter");
+                    if (filter.len > 0 and !eq(filter, text(ex, "status"))) continue;
+                    try executionView(a, &summary, true);
+                }
                 try result.append(a, summary);
             }
+            if (sdk) return json(a, .{ .executions = result.items });
             return json(a, .{ .executions = result.items, .nextToken = "" });
         },
         .DescribeExecution, .StopExecution => {
             const id = text(v, "executionArn");
-            const k = try c.join(a, &.{ "exec", c.suffix(id, ':') });
+            var k = try c.join(a, &.{ "exec", id });
+            if (db.get(k) == null) k = try c.join(a, &.{ "exec", c.suffix(id, ':') });
             var ex = try c.parse(a, db.get(k) orelse return missing(a, "Execution", id));
-            if (op == .DescribeExecution) return json(a, ex);
+            if (sdk and !eq(id, text(ex, "executionArn"))) return missing(a, "Execution", id);
+            if (op == .DescribeExecution) {
+                if (sdk) try executionView(a, &ex, false);
+                return json(a, ex);
+            }
             const ended = now(io);
             try ex.object.put(a, "status", c.string("ABORTED"));
             try ex.object.put(a, "endDate", .{ .integer = ended });
@@ -164,8 +193,17 @@ pub fn handle(db: *Store, a: A, target: S, v: V, io: Io) !Response {
             return .{ .mime = c.json10 };
         },
         .DescribeStateMachine, .StartExecution => {
-            const machine = try c.parse(a, db.get(key) orelse return missing(a, "State Machine", arn));
-            return if (op == .DescribeStateMachine) json(a, machine) else start(db, a, v, machine, io);
+            var machine = try c.parse(a, db.get(key) orelse return missing(a, "State Machine", arn));
+            if (op == .StartExecution) return start(db, a, v, machine, io, sdk);
+            if (sdk) {
+                try machine.object.put(a, "status", c.string("ACTIVE"));
+                const definition = try c.encode(a, try c.field(machine, "definition"));
+                try machine.object.put(a, "definition", c.string(definition));
+            } else {
+                _ = machine.object.swapRemove("type");
+                try machine.object.put(a, "roleArn", c.string(""));
+            }
+            return json(a, machine);
         },
     }
 }

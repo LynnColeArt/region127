@@ -80,6 +80,42 @@ fn describe(db: *Store, a: A, op: Operation, n: S, count: usize) !Response {
     return if (op == .DescribeStreamSummary) json(a, .{ .StreamDescriptionSummary = desc }) else json(a, .{ .StreamDescription = desc });
 }
 
+// SDK clients require the full unsigned boundaries as decimal strings.
+// The compatibility route above exposes the low signed bits returned by Go.
+fn sdkDescription(db: *Store, a: A, op: Operation, n: S, count: usize, created_ms: i64) !Response {
+    const hours = try std.fmt.parseInt(i64, db.get(try c.join(a, &.{ "retention", n })) orelse "24", 10);
+    var desc = try c.from(a, .{
+        .StreamName = n,
+        .StreamARN = try fmt(a, "arn:aws:kinesis:us-east-1:000000000000:stream/{s}", .{n}),
+        .StreamStatus = "ACTIVE",
+        .StreamModeDetails = .{ .StreamMode = "PROVISIONED" },
+        .StreamCreationTimestamp = @as(f64, @floatFromInt(created_ms)) / 1000.0,
+        .RetentionPeriodHours = hours,
+        .EnhancedMonitoring = [_]V{},
+    });
+    if (op == .DescribeStreamSummary) {
+        try desc.object.put(a, "OpenShardCount", .{ .integer = @intCast(count) });
+        return json(a, .{ .StreamDescriptionSummary = desc });
+    }
+    const total = @as(u256, 1) << 128;
+    const width = (total + count - 1) / count;
+    var shards = V{ .array = .init(a) };
+    for (0..count) |i| {
+        try shards.array.append(try c.from(a, .{
+            .ShardId = try shardId(a, i),
+            .SequenceNumberRange = .{ .StartingSequenceNumber = "1" },
+            .HashKeyRange = .{
+                .StartingHashKey = try fmt(a, "{d}", .{i * width}),
+                .EndingHashKey = try fmt(a, "{d}", .{@min(total, (i + 1) * width) - 1}),
+            },
+        }));
+    }
+    if (op == .ListShards) return json(a, .{ .Shards = shards });
+    try desc.object.put(a, "Shards", shards);
+    try desc.object.put(a, "HasMoreShards", .{ .bool = false });
+    return json(a, .{ .StreamDescription = desc });
+}
+
 const Iterator = struct {
     v: u8 = 1,
     s: S,
@@ -167,7 +203,7 @@ fn putRecord(db: *Store, a: A, n: S, count: usize, v: V, batch: bool) !PutResult
     return .{ .ShardId = shard, .SequenceNumber = seq, .ErrorCode = if (batch) "" else null };
 }
 
-pub fn handle(db: *Store, a: A, target: S, v: V, sdk: bool) !Response {
+pub fn handle(db: *Store, a: A, target: S, v: V, io: c.Io, sdk: bool) !Response {
     if (target.len == 0) return fault(a, "ResourceNotFoundException", "The request is missing X-Amz-Target.");
     const op = std.meta.stringToEnum(Operation, target) orelse return fault(a, "ResourceNotFoundException", try fmt(a, "Unknown target: {s}", .{target}));
     const n = text(v, "StreamName");
@@ -185,6 +221,7 @@ pub fn handle(db: *Store, a: A, target: S, v: V, sdk: bool) !Response {
             if (count > max_shards) return invalid(a, try fmt(a, "ShardCount {d} exceeds limit 1000.", .{count}));
             if (db.get(k) != null) return fault(a, "ResourceInUseException", try fmt(a, "Stream {s} already exists.", .{n}));
             try db.save(k, try c.encode(a, count));
+            db.map.getPtr(k).?.modified_ms = c.Io.Timestamp.now(io, .real).toMilliseconds();
             return .{};
         },
         .GetRecords => return getRecords(db, a, v, sdk),
@@ -195,7 +232,10 @@ pub fn handle(db: *Store, a: A, target: S, v: V, sdk: bool) !Response {
     const size = db.get(k) orelse return fault(a, "ResourceNotFoundException", try fmt(a, "Stream {s} not found.", .{n}));
     const count = try std.fmt.parseInt(usize, size, 10);
     switch (op) {
-        .DescribeStream, .DescribeStreamSummary, .ListShards => return describe(db, a, op, n, count),
+        .DescribeStream, .DescribeStreamSummary, .ListShards => {
+            if (sdk) return sdkDescription(db, a, op, n, count, db.map.get(k).?.modified_ms);
+            return describe(db, a, op, n, count);
+        },
         .IncreaseStreamRetentionPeriod, .DecreaseStreamRetentionPeriod => {
             const hours = c.get(v, "RetentionPeriodHours");
             try db.save(try c.join(a, &.{ "retention", n }), try c.encode(a, if (hours == .integer and hours.integer != 0) hours.integer else 24));
@@ -212,8 +252,8 @@ pub fn handle(db: *Store, a: A, target: S, v: V, sdk: bool) !Response {
         .PutRecords => {
             const records = c.array(v, "Records") catch &.{};
             const result = try a.alloc(PutResult, records.len);
-            for (records, result) |rec, *out| out.* = try putRecord(db, a, n, count, rec, true);
-            return json(a, .{ .Records = result, .FailedRecordCount = 0 });
+            for (records, result) |rec, *out| out.* = try putRecord(db, a, n, count, rec, !sdk);
+            return c.toJson(a, .{ .Records = result, .FailedRecordCount = 0 });
         },
         .GetShardIterator => return iterator(db, a, n, count, v),
         else => unreachable,

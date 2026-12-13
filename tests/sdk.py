@@ -164,15 +164,67 @@ class SDK(Case):
         self.assertEqual(result["FailedEntryCount"], 0)
         self.assertTrue(result["Entries"][0]["EventId"])
 
+    def test_event_pattern_result(self):
+        client = self.client("events")
+        pattern = json.dumps({"source": ["sample"], "detail": {"n": [{"numeric": [">", 5]}]}})
+        for n in (5, 6):
+            event = json.dumps({"source": "sample", "detail": {"n": n}})
+            self.assertEqual(client.test_event_pattern(EventPattern=pattern, Event=event)["Result"], n == 6)
+
     def test_stepfunctions(self):
         states = self.client("stepfunctions")
         definition = {"StartAt": "done", "States": {"done": {"Type": "Succeed"}}}
         arn = states.create_state_machine(name="simple", definition=json.dumps(definition),
                                           roleArn="arn:aws:iam::000000000000:role/test")["stateMachineArn"]
+        desc = states.describe_state_machine(stateMachineArn=arn)
+        self.assertEqual(desc["roleArn"], "arn:aws:iam::000000000000:role/test")
+        self.assertEqual(desc["type"], "STANDARD")
+        self.assertEqual(json.loads(desc["definition"]), definition)
+        self.assertEqual(states.list_state_machines()["stateMachines"][0]["type"], "STANDARD")
         execution = states.start_execution(stateMachineArn=arn, input='{"n":1}')["executionArn"]
         summary = states.describe_execution(executionArn=execution)
         self.assertEqual(summary["status"], "SUCCEEDED")
+        self.assertIn("stopDate", summary)
+        self.assertTrue(execution.startswith("arn:aws:states:us-east-1:000000000000:execution:simple:"))
         self.assertEqual(json.loads(summary["output"]), {"n": 1})
+
+    def test_execution_ids_and_failures(self):
+        states = self.client("stepfunctions")
+        executions = {}
+        for name in ("first", "second"):
+            definition = {"StartAt": "bad", "States": {"bad": {"Type": "Fail", "Error": "Failed", "Cause": name}}}
+            arn = states.create_state_machine(name=name, definition=json.dumps(definition),
+                                              roleArn="arn:aws:iam::000000000000:role/test")["stateMachineArn"]
+            executions[name] = states.start_execution(stateMachineArn=arn, name="same", input="{}")["executionArn"]
+            failed = states.list_executions(stateMachineArn=arn, statusFilter="FAILED")["executions"]
+            self.assertEqual(len(failed), 1)
+            self.assertIn("stopDate", failed[0])
+            self.assertFalse(states.list_executions(stateMachineArn=arn, statusFilter="RUNNING")["executions"])
+        for name, execution in executions.items():
+            summary = states.describe_execution(executionArn=execution)
+            self.assertEqual(summary["error"], "Failed")
+            self.assertEqual(summary["cause"], name)
+            self.assertNotIn("output", summary)
+
+    def test_shards(self):
+        client = self.client("kinesis")
+        stream = dict(StreamName="stream")
+        client.create_stream(**stream, ShardCount=3)
+        info = client.describe_stream(**stream)["StreamDescription"]
+        summary = client.describe_stream_summary(**stream)["StreamDescriptionSummary"]
+        self.assertEqual(summary["OpenShardCount"], 3)
+        self.assertEqual(summary["StreamCreationTimestamp"], info["StreamCreationTimestamp"])
+        shards = client.list_shards(**stream)["Shards"]
+        self.assertEqual(shards, info["Shards"])
+        start = 0
+        for shard in shards:
+            span = shard["HashKeyRange"]
+            self.assertEqual(span["StartingHashKey"], str(start))
+            start = int(span["EndingHashKey"]) + 1
+        self.assertEqual(start, 2**128)
+        batch = client.put_records(**stream, Records=[dict(Data=b"hello", PartitionKey="key")])
+        self.assertEqual(batch["FailedRecordCount"], 0)
+        self.assertNotIn("ErrorCode", batch["Records"][0])
 
     def test_kinesis(self):
         client = self.client("kinesis")
