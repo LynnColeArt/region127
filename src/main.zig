@@ -1,5 +1,6 @@
 const std = @import("std");
 const c = @import("core.zig");
+const signing = @import("signing.zig");
 const Io = c.Io;
 const A = c.A;
 const S = c.S;
@@ -79,6 +80,21 @@ fn dispatch(db: *Store, a: A, io: Io, r: Request, svc: Service) !Response {
 
 fn route(r: Request, db: *Store, a: A, io: Io) !Response {
     const svc = Service.fromRequest(r);
+    if (db.credentials) |creds| {
+        _ = signing.verify(a, r, creds, Io.Timestamp.now(io, .real).toSeconds()) catch |err| {
+            if (err == error.OutOfMemory) return err;
+            const code: S = switch (err) {
+                error.Expired, error.AccessDenied => "AccessDenied",
+                error.InvalidAccessKeyId => "InvalidAccessKeyId",
+                error.PayloadMismatch => "XAmzContentSHA256Mismatch",
+                else => "SignatureDoesNotMatch",
+            };
+            if (svc == .s3 or (svc == .sqs and r.header("x-amz-target").len == 0)) return failure(a, .forbidden, code);
+            var result = try jerr(a, code);
+            result.status = .forbidden;
+            return result;
+        };
+    }
     try db.mutex.lock(io);
     defer db.mutex.unlock(io);
     db.begin(a);
@@ -159,7 +175,7 @@ fn serve(io: Io, db: *Store, stream: Io.net.Stream) !void {
         var url = std.mem.splitScalar(u8, req.head.target, '?');
         const raw = url.first();
         if (!starts(raw, "/")) return error.Invalid;
-        var r = Request{ .method = req.head.method, .path = try decode(a, raw[1..], false), .query = try a.dupe(u8, url.rest()) };
+        var r = Request{ .method = req.head.method, .path = try decode(a, raw[1..], false), .raw_path = if (db.credentials != null) try a.dupe(u8, raw) else null, .query = try a.dupe(u8, url.rest()) };
         var it = req.iterateHeaders();
         while (it.next()) |h| {
             try r.headers.append(a, .{ .name = try a.dupe(u8, h.name), .value = try a.dupe(u8, h.value) });
@@ -196,8 +212,17 @@ pub fn main(init: std.process.Init) !void {
     var port: u16 = 9000;
     var snapshot: ?S = null;
     var runtime_dir: ?S = null;
+    var credentials: ?signing.Credentials = null;
     var i: usize = 1;
     while (i < args.len) : (i += 1) {
+        if (eq(args[i], "-verify-signatures")) {
+            const user = init.environ_map.get("FLOCIZIG_ACCESS_KEY_ID");
+            const secret = init.environ_map.get("FLOCIZIG_SECRET_ACCESS_KEY");
+            if ((user == null) != (secret == null)) return error.IncompleteFixtureCredentials;
+            if (user != null and (user.?.len == 0 or secret.?.len == 0)) return error.InvalidFixtureCredentials;
+            credentials = .{ .access_key = user orelse "test", .secret = secret orelse "test" };
+            continue;
+        }
         if (eq(args[i], "-allow-local-runtimes")) {
             if (@import("builtin").os.tag != .linux) return error.UnsupportedPlatform;
             const temp = init.environ_map.get("TMPDIR") orelse "/tmp";
@@ -218,7 +243,7 @@ pub fn main(init: std.process.Init) !void {
     const addr = try Io.net.IpAddress.parseIp4("127.0.0.1", port);
     var server = try addr.listen(io, .{ .reuse_address = true });
     defer server.deinit(io);
-    var db = Store{ .port = port, .runtime_dir = runtime_dir };
+    var db = Store{ .port = port, .runtime_dir = runtime_dir, .credentials = credentials };
     defer db.deinit();
     defer db.runtime_jobs.cancel(io);
     if (runtime_dir != null) std.log.warn("Local Lambda runtimes enabled. Uploaded programs run with your user privileges.", .{});

@@ -10,6 +10,7 @@ pub const V = std.json.Value;
 pub const Request = struct {
     method: std.http.Method,
     path: S,
+    raw_path: ?S = null,
     query: S,
     headers: std.ArrayList(std.http.Header) = .empty,
     body: S = "",
@@ -64,6 +65,7 @@ pub const Store = struct {
     slots: Io.Semaphore = .{ .permits = 64 },
     queue_epoch: std.atomic.Value(u32) = .init(0),
     port: u16 = 9000,
+    credentials: ?@import("signing.zig").Credentials = null,
     runtime_dir: ?S = null,
     active_runtimes: std.atomic.Value(u32) = .init(0),
     runtime_jobs: Io.Group = .init,

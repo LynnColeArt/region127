@@ -18,10 +18,11 @@ TARGETS = dict(ddb="DynamoDB_20120810", eventbridge="AWSEvents", kinesis="Kinesi
 
 
 class Server:
-    def __init__(self, executable=None, flags=(), persistent=False):
+    def __init__(self, executable=None, flags=(), persistent=False, env=None):
         self.exe = Path(executable or os.environ.get("SERVER", DEFAULT)).resolve()
         self.tmp = tempfile.TemporaryDirectory()
         self.flags = list(flags)
+        self.env = env or {}
         if persistent:
             self.flags += ["-data-dir", self.tmp.name]
         self.proc = None
@@ -42,7 +43,7 @@ class Server:
         self.log = tempfile.TemporaryFile()
         self.proc = subprocess.Popen([self.exe, "-addr", self.host, *self.flags],
                                      cwd=self.tmp.name, stdout=self.log, stderr=self.log,
-                                     env={**os.environ, "TMPDIR": self.tmp.name})
+                                     env={**os.environ, **self.env, "TMPDIR": self.tmp.name})
         for _ in range(300):
             self.check()
             try:

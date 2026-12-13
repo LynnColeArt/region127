@@ -3,17 +3,25 @@ import json
 import unittest
 import boto3
 from botocore.config import Config
-from support import Case
+from support import Case, Server
+from urllib.parse import urlsplit
 from test_lambda import package
 
 
 class SDK(Case):
-    def client(self, service):
+    def setUp(self):
+        # Exercise an independent signer for all eight services. The mixed
+        # protocol test also uses intentionally unsigned Query requests.
+        flags = [] if self._testMethodName == "test_sqs_protocol_interop" else ["-verify-signatures"]
+        env = dict(FLOCIZIG_ACCESS_KEY_ID="fixture", FLOCIZIG_SECRET_ACCESS_KEY="fixture")
+        self.server = self.enterContext(Server(persistent=True, flags=flags, env=env))
+
+    def client(self, service, signature=None):
         route = {"s3": "", "dynamodb": "/ddb", "events": "/eventbridge", "lambda": "",
                  "stepfunctions": "/sfn", "sqs": "/sqs", "s3vectors": "/s3vectors",
                  "kinesis": "/kinesis"}[service]
         return boto3.client(service, endpoint_url="http://" + self.server.host + route,
-                            config=Config(retries={"max_attempts": 0}, proxies={}, s3={"addressing_style": "path"}),
+                            config=Config(signature_version=signature, retries={"max_attempts": 0}, proxies={}, s3={"addressing_style": "path"}),
                             region_name="us-east-1", aws_access_key_id="fixture", aws_secret_access_key="fixture")
 
     def test_s3(self):
@@ -27,6 +35,27 @@ class SDK(Case):
         self.assertEqual(s3.get_object(**key, Range="bytes=1-")["Body"].read(), b"bc")
         s3.delete_objects(Bucket="samples", Delete={"Objects": [{"Key": key["Key"]}]})
         s3.delete_bucket(Bucket="samples")
+
+    def test_presigned(self):
+        self.request("GET", "/", status=403)
+        self.client("s3").create_bucket(Bucket="sample")
+        for version in ("s3v4", "s3"):
+            with self.subTest(version=version):
+                client = self.client("s3", signature=version)
+                obj = dict(Bucket="sample", Key="key/" + version + " + snow 雪.txt")
+                def path(operation):
+                    url = client.generate_presigned_url(operation, Params=obj, ExpiresIn=300)
+                    u = urlsplit(url)
+                    self.assertEqual(u.netloc, self.server.host)
+                    return u.path + "?" + u.query
+                put = path("put_object")
+                self.request("PUT", put, body=b"payload")
+                get = path("get_object")
+                self.assertEqual(self.request("GET", get)[1], b"payload")
+                self.request("GET", get.replace("key/", "other/"), status=403)
+                self.request("GET", get, headers={"Host": "unused"}, status=403 if version == "s3v4" else 200)
+                self.assertEqual(client.get_object(**obj)["Body"].read(), b"payload")
+                self.request("GET", put, status=403)
 
     def test_dynamodb(self):
         db = self.client("dynamodb")
