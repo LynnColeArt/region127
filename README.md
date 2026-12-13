@@ -93,7 +93,11 @@ const dep = b.dependency("flocizig", .{ .target = target, .optimize = optimize }
 root.addImport("flocizig", dep.module("flocizig"));
 ```
 
-Use `registerRunner` for a thread-safe in-process Lambda callback and `waitForIdle` after submitting asynchronous events. Callbacks own their deadlines and return static or job-arena data. The [delivery module](src/delivery.zig) supports SNS subscriptions and EventBridge dispatch with an explicitly supplied queue emulator or HTTP client. The [signing module](src/signing.zig) exposes canonicalization, SigV4 signing and fixture verification. Use [errmap](src/errmap.zig) to look up protocol-specific statuses or render S3, DynamoDB and SQS errors in a request arena.
+Use `registerRunner` for a thread-safe in-process Lambda callback and `waitForIdle` after submitting asynchronous events. Callbacks own their deadlines and return static or job-arena data.
+
+The [delivery module](src/delivery.zig) supports SNS subscriptions and EventBridge dispatch with an explicitly supplied queue emulator or HTTP client. The [loopback test](src/delivery.zig) resolves a single numeric address inline. See the [Zig 0.16 resolver caveat](MEMORY.md#isolating-the-loopback-warning) if you use a threaded HTTP client.
+
+The [signing module](src/signing.zig) exposes canonicalization, SigV4 signing and fixture verification. Use [errmap](src/errmap.zig) to look up protocol-specific statuses or render S3, DynamoDB and SQS errors in a request arena.
 
 ## Memory and failure handling
 

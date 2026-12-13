@@ -279,7 +279,21 @@ test "HTTP adapters deliver on loopback, report a non-2xx and preserve the SNS i
     const local = try std.Io.net.IpAddress.parseIp4("127.0.0.1", 0);
     var listener = try local.listen(io, .{});
     defer listener.deinit(io);
-    const peer = struct {
+    const Peer = struct {
+        result: anyerror!void = error.ReceiverDidNotRun,
+
+        // A failure on either side must unblock the other side's accept or
+        // connect before joining. The test owns the listener until then.
+        fn stop(server: *const std.Io.net.Server, net: std.Io) void {
+            const socket = std.Io.net.Stream{ .socket = server.socket };
+            socket.shutdown(net, .both) catch {};
+        }
+
+        fn run(self: *@This(), server: *std.Io.net.Server, net: std.Io) void {
+            self.result = receive(server, net);
+            self.result catch stop(server, net);
+        }
+
         fn receive(server: *std.Io.net.Server, net: std.Io) !void {
             var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
             defer arena.deinit();
@@ -317,21 +331,31 @@ test "HTTP adapters deliver on loopback, report a non-2xx and preserve the SNS i
             }
         }
     };
-    var future = try io.concurrent(peer.receive, .{ &listener, io });
-    defer future.cancel(io) catch {};
-    var client = std.http.Client{ .allocator = t.allocator, .io = io };
-    defer client.deinit();
-    var arena = std.heap.ArenaAllocator.init(t.allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const endpoint = try c.fmt(a, "http://127.0.0.1:{d}/notify", .{listener.socket.address.getPort()});
-    const dispatcher = Dispatcher{ .http = &client };
-    const out = try dispatcher.fanout(a, io, .{ .id = "id", .topic = "topic", .body = "example" }, &.{
-        .{ .endpoint = endpoint, .protocol = "http" },
-        .{ .endpoint = endpoint, .protocol = "http", .raw = true },
-    });
-    try t.expect(out[0].failure == null);
-    try t.expectEqual(error.UnexpectedStatus, out[1].failure.?);
-    try dispatcher.route(a, .{ .id = "event", .endpoint = endpoint }, "example");
-    try future.await(io);
+    // Keep the receiver, listener and result live until the worker has
+    // actually returned, including its completion notification.
+    var peer: Peer = .{};
+    {
+        const thread = try std.Thread.spawn(.{}, Peer.run, .{ &peer, &listener, io });
+        defer thread.join();
+        errdefer Peer.stop(&listener, io);
+        // One numeric loopback address needs no concurrent resolution. Use
+        // an inline resolver to avoid Zig 0.16's late Future futex wake.
+        // The peer still accepts real connections on its own thread.
+        var client_io: std.Io.Threaded = .init_single_threaded;
+        var client = std.http.Client{ .allocator = t.allocator, .io = client_io.io() };
+        defer client.deinit();
+        var arena = std.heap.ArenaAllocator.init(t.allocator);
+        defer arena.deinit();
+        const a = arena.allocator();
+        const endpoint = try c.fmt(a, "http://127.0.0.1:{d}/notify", .{listener.socket.address.getPort()});
+        const dispatcher = Dispatcher{ .http = &client };
+        const out = try dispatcher.fanout(a, io, .{ .id = "id", .topic = "topic", .body = "example" }, &.{
+            .{ .endpoint = endpoint, .protocol = "http" },
+            .{ .endpoint = endpoint, .protocol = "http", .raw = true },
+        });
+        try t.expect(out[0].failure == null);
+        try t.expectEqual(error.UnexpectedStatus, out[1].failure.?);
+        try dispatcher.route(a, .{ .id = "event", .endpoint = endpoint }, "example");
+    }
+    try peer.result;
 }

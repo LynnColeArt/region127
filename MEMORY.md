@@ -23,10 +23,18 @@ The four memory columns are in KiB, sampled from `VmRSS` and `VmHWM` in `/proc/P
 - Debug and ReleaseSafe each passed 43 Zig tests with the Go error fixtures supplied. Normal tests use `std.testing.allocator` for leak checks. An [allocation test](src/allocation_test.zig) compares requested bytes, retained bytes and entry count before and after every delete while rotating the blob sizes above.
 - Two concurrent writers replace an S3 object while a reader checks that the body, MD5 ETag, MIME type and metadata belong to the same version. A held response is checked again after destroying the store. Other tests release the request arena before reading stored values, or delete a Lambda function before its asynchronous invocation has finished.
 - [Journal tests](src/core.zig) exercise rollback and release at each allocation failure. [Eight failure-injection tests](src/allocation_test.zig) cover one mutating request per service. Failed requests must preserve the prior data. [Integration tests](tests/robustness.py) include concurrent transaction readers, response transmission during overwrite and malformed inputs.
-- Valgrind Memcheck 3.22.0 ran all 43 tests with zero reported errors and zero suppressed errors. It observed 1,267 allocations, 1,267 frees and zero live bytes at exit. The instrumented tests link libc to expose store backing allocations and repeat the store failure-injection trial directly on the C allocator. Valgrind's malloc totals cover intercepted allocations. They exclude allocations served entirely inside Zig arenas or direct memory mappings.
+- Valgrind Memcheck 3.22.0 ran all 43 tests with its default scheduler, then repeated them with fair scheduling. Each pass reported zero errors, zero suppressions, 1,264 intercepted allocations, 1,264 frees and zero live bytes at exit. The instrumented tests link libc to expose store backing allocations and repeat the store failure-injection trial directly on the C allocator. Valgrind's malloc totals cover intercepted allocations. They exclude allocations served entirely inside Zig arenas or direct memory mappings.
 - ThreadSanitizer ran all 43 tests and an instrumented HTTP server with eight workers, three batches and eight cycles per worker. It reported no races in those tests. The HTTP exercise checked 4,416 requests. Sanitizer builds are separate from the shipped executable and all performance measurements.
 
-An early Valgrind run could not translate a host SHA instruction. The reproducible Memcheck configuration uses the LLVM backend and x86-64-v2 on this host. A subsequent preliminary run reported a late `futex` wake on the waiting thread's stack inside Zig 0.16.0's `Io.Threaded.Future.start` during a loopback test. In the installed standard library, the worker increments the completion flag before issuing the wake and the wake path explicitly handles an invalidated address. With Valgrind's fair scheduler the check completed without the warning. There is no project suppression file. Different scheduling may expose a warning again.
+### Isolating the loopback warning
+
+An early Valgrind run could not translate a host SHA instruction. The Memcheck configuration uses the LLVM backend and x86-64-v2 on this host. A later run reported a late `futex` wake on a waiting thread's stack in Zig 0.16.0's `Io.Threaded.Future.start`. The warning appeared in three consecutive default-scheduler runs during the loopback delivery test, even though fair scheduling had completed cleanly. Explicitly joining the receiver thread alone did not clear the warning.
+
+A [standalone diagnostic](tools/host_connect.zig) reproduced the same warning using only Zig's standard library. It opens 20 loopback connections using `Io.net.HostName.connect`, the operation used by `std.http.Client`. A paired trial uses an inline resolver for that single numeric address. We ran the checked-in diagnostic nine times per configuration. Memcheck reported the wake in eight of nine threaded runs and none of the inline runs. One threaded run also reported 288 bytes of pthread thread-local storage as possibly lost at exit. There were no definitely lost bytes in that diagnostic.
+
+In the installed standard library, the worker increments the completion flag before issuing the wake. The Linux wake path handles an invalidated address. The [delivery test](src/delivery.zig) now uses inline resolution for its one loopback address and joins the separate receiver thread. It still sends all three real HTTP requests. The [concurrent writer test](src/allocation_test.zig) also explicitly joins both workers before reading their results. These test changes leave the measured server executable unchanged. The runner checks both scheduling modes without project suppressions.
+
+The CLI does not perform outbound HTTP delivery. An embedding application supplies its own HTTP client. The standard-library warning may still appear with a caller's threaded resolver. The installed Zig standard library was left unchanged.
 
 ## Reproduce
 
@@ -40,5 +48,16 @@ python3 tests/memcheck.py --go ../flocigo --tool both
 ```
 
 [The instrumentation runner](tests/memcheck.py) accepts `--tool memcheck` or `--tool tsan` to run just one tool. Memcheck needs Valgrind on `PATH`. The ThreadSanitizer build uses Zig's LLVM backend and libc. Omitting `--go` skips one test that compares the generated Go error fixtures. No external cloud credentials or network service are needed.
+
+To investigate the standard-library warning separately on Linux x86-64, run each resolver in a separate test process. The threaded case may trigger Memcheck's exit code 97. Results depend on scheduling.
+
+```sh
+folder=$(mktemp -d)
+for resolver in default inline; do
+    zig test tools/host_connect.zig -ODebug -fllvm -lc -fvalgrind -mcpu=x86_64_v2 \
+        --test-no-exec --test-filter "$resolver" -femit-bin="$folder/$resolver"
+    valgrind --tool=memcheck --leak-check=full --error-exitcode=97 --track-origins=yes "$folder/$resolver"
+done
+```
 
 These checks reduce risk and cover the exercised executions. Zig permits manual lifetime management, and safety checks cannot prove the absence of races or invalid memory access. The Linux Lambda bootstrap runtime remains an explicit opt-in for trusted code and runs with the host user's permissions.

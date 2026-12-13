@@ -87,7 +87,7 @@ def main():
     os.environ.pop("RUNTIME_FLAGS", None)
     os.environ.pop("FLOCIZIG_ERROR_CASES", None)
     run("zig", "version")
-    run("zig", "fmt", "--check", "build.zig", "build.zig.zon", "src", "examples", "tests/signatures.zig")
+    run("zig", "fmt", "--check", "build.zig", "build.zig.zon", "src", "examples", "tests/signatures.zig", "tools")
     if args.sdk:
         run(sys.executable, "-c", "import boto3; print('boto3', boto3.__version__)")
     with tempfile.TemporaryDirectory() as tmp:

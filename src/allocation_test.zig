@@ -189,6 +189,10 @@ test "S3 reads own one coherent version throughout concurrent replacements" {
             }
         }
 
+        fn runWriter(app: *api.Emulator, start_b: bool, result: *anyerror!void) void {
+            result.* = write(app, start_b, 32);
+        }
+
         fn read(app: *api.Emulator, a: A) !api.Response {
             return app.request(a, .{ .method = .GET, .path = path, .query = "" });
         }
@@ -217,18 +221,23 @@ test "S3 reads own one coherent version throughout concurrent replacements" {
         _ = try app.request(held.allocator(), .{ .method = .PUT, .path = "photos", .query = "" });
         try Object.write(&app, false, 1);
         const initial = try Object.read(&app, held.allocator());
-        var left = try t.io.concurrent(Object.write, .{ &app, false, 32 });
-        defer left.cancel(t.io) catch {};
-        var right = try t.io.concurrent(Object.write, .{ &app, true, 32 });
-        defer right.cancel(t.io) catch {};
-        var scratch = std.heap.ArenaAllocator.init(t.allocator);
-        defer scratch.deinit();
-        for (0..64) |_| {
-            defer _ = scratch.reset(.free_all);
-            try Object.check(try Object.read(&app, scratch.allocator()));
+        var left_result: anyerror!void = error.WriterDidNotRun;
+        var right_result: anyerror!void = error.WriterDidNotRun;
+        {
+            // Join before inspecting results, even if a read or spawn fails.
+            const left = try std.Thread.spawn(.{}, Object.runWriter, .{ &app, false, &left_result });
+            defer left.join();
+            const right = try std.Thread.spawn(.{}, Object.runWriter, .{ &app, true, &right_result });
+            defer right.join();
+            var scratch = std.heap.ArenaAllocator.init(t.allocator);
+            defer scratch.deinit();
+            for (0..64) |_| {
+                defer _ = scratch.reset(.free_all);
+                try Object.check(try Object.read(&app, scratch.allocator()));
+            }
         }
-        try left.await(t.io);
-        try right.await(t.io);
+        try left_result;
+        try right_result;
         break :blk initial;
     };
     // The original request and its response arena are still live. Even

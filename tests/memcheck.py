@@ -34,9 +34,12 @@ def main():
             # for the host CPU. LLVM supplies readable debug line tables.
             target = ["-mcpu=x86_64_v2"] if platform.machine() == "x86_64" else []
             run(*build, "-fvalgrind", *target, f"-femit-bin={binary}")
-            run(valgrind, "--tool=memcheck", "--fair-sched=yes", "--leak-check=full", "--show-leak-kinds=all",
-                "--errors-for-leak-kinds=definite,indirect,possible", "--error-exitcode=97",
-                "--track-origins=yes", binary, env=env)
+            # Exercise both policies. The default scheduler exposed a late
+            # futex wake that did not show up under fair scheduling.
+            for scheduler in ((), ("--fair-sched=yes",)):
+                run(valgrind, "--tool=memcheck", *scheduler, "--leak-check=full", "--show-leak-kinds=all",
+                    "--errors-for-leak-kinds=definite,indirect,possible", "--error-exitcode=97",
+                    "--track-origins=yes", binary, env=env)
         if args.tool in ("tsan", "both"):
             binary = work / "tests-threaded"
             threaded = {**env, "TSAN_OPTIONS": "halt_on_error=1"}
