@@ -78,6 +78,8 @@ def main():
             run("zig", "build", optimize)
             if go:
                 run(sys.executable, "tests/parity.py", go, "--zig", DEFAULT)
+                run("zig", "build", "migration-tool", optimize)
+                run(sys.executable, "tests/migration.py", go)
             else:
                 run(sys.executable, "-m", "unittest", "discover", "-s", "tests")
             for suite in ("http_test", "safety", "regressions", "transport", "robustness", "extensions"):

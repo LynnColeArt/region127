@@ -51,7 +51,7 @@ pub const Emulator = struct {
         if (options.data_dir) |dir| {
             if (dir.len == 0) return error.InvalidDataDirectory;
             try std.Io.Dir.cwd().createDirPath(io, dir);
-            self.store.snapshot = try c.join(a, &.{ dir, "flocizig-v1.json" });
+            self.store.snapshot = try c.join(a, &.{ dir, c.Store.snapshot_name });
             try self.store.restore(io);
         }
         self.store.live = true;

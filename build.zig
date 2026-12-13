@@ -21,6 +21,16 @@ pub fn build(b: *std.Build) void {
         .imports = &.{.{ .name = "flocizig", .module = module }},
     }) });
     b.step("example", "Run the embedded S3 example").dependOn(&b.addRunArtifact(example).step);
+    const importer = b.addExecutable(.{ .name = "flocizig-import-go", .root_module = b.createModule(.{
+        .root_source_file = b.path("src/import_go.zig"),
+        .target = target,
+        .optimize = opt,
+        .strip = opt != .Debug,
+    }) });
+    const migrate = b.addRunArtifact(importer);
+    if (b.args) |args| migrate.addArgs(args);
+    b.step("migrate", "Import Flocigo snapshots into a new directory").dependOn(&migrate.step);
+    b.step("migration-tool", "Install the offline importer").dependOn(&b.addInstallArtifact(importer, .{}).step);
     const tests = b.addTest(.{ .root_module = exe.root_module });
     b.step("test", "Run unit tests").dependOn(&b.addRunArtifact(tests).step);
 }

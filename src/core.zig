@@ -86,6 +86,7 @@ pub const Store = struct {
     snapshot: ?S = null,
     dirty: bool = false,
     journal: ?Journal = null,
+    pub const snapshot_name = "flocizig-v1.json";
 
     // Writers retain ownership of the displaced entries until the entire
     // request (including an optional atomic snapshot) has succeeded. No
@@ -213,9 +214,16 @@ pub const Store = struct {
     pub fn flush(self: *Store, io: Io) !void {
         const path = self.snapshot orelse return;
         if (!self.dirty) return;
+        try self.writeSnapshot(io, path, true);
+        self.dirty = false;
+    }
+    pub fn publishNew(self: *Store, io: Io, path: S) !void {
+        try self.writeSnapshot(io, path, false);
+    }
+    fn writeSnapshot(self: *Store, io: Io, path: S, comptime replace: bool) !void {
         // The atomic file is the scratch space. Avoid a second in-memory
         // map and a complete encoded copy of the snapshot on every write.
-        var af = try Io.Dir.cwd().createFileAtomic(io, path, .{ .replace = true });
+        var af = try Io.Dir.cwd().createFileAtomic(io, path, .{ .replace = replace });
         defer af.deinit(io);
         var buf: [16384]u8 = undefined;
         var file = af.file.writer(io, &buf);
@@ -229,8 +237,7 @@ pub const Store = struct {
         };
         try json_writer.endObject();
         try file.flush();
-        try af.replace(io);
-        self.dirty = false;
+        if (replace) try af.replace(io) else try af.link(io);
     }
     pub fn deinit(self: *Store) void {
         var it = self.map.iterator();
