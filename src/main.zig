@@ -295,6 +295,7 @@ test "DynamoDB and EventBridge snapshots restore across store lifetimes" {
 
 test {
     std.testing.refAllDecls(api);
+    _ = @import("allocation_test.zig");
     std.testing.refAllDecls(@import("s3.zig"));
     _ = @import("dates.zig");
     _ = @import("event_pattern.zig");
