@@ -69,7 +69,7 @@ The [test runner](tests/check.py) combines the following checks for each Zig bui
 
 | Group | Tests |
 | --- | ---: |
-| Zig unit and ownership checks | 29 |
+| Zig unit and ownership checks | 37 |
 | Shared scenarios against Zig and Go | 48 |
 | Snapshot conversion | 3 |
 | HTTP smoke | 14 |
@@ -80,8 +80,8 @@ The [test runner](tests/check.py) combines the following checks for each Zig bui
 | Additional DynamoDB and SQS operations | 10 |
 | boto3 | 15 |
 | AWS SDK for Go v2 | 8 |
-| **Total per mode** | **160** |
+| **Total per mode** | **168** |
 
-Unit tests run with Zig's leak-checking allocator, inject allocation failures into store mutations and exercise cross-request data lifetimes. Integration tests check rollback on snapshot failure, simultaneous transaction readers, overwrites during response transmission, hostile ZIP paths, runtime timeouts, oversized bodies and malformed requests. These checks sample many inputs. They cannot establish equivalence for every request, timing or failure mode.
+Unit tests run with Zig's leak-checking allocator, inject allocation failures into store mutations and exercise cross-request data lifetimes. Eight [allocation failure tests](src/allocation_test.zig) fail each allocation in turn during a representative request to each service and check that the original state remains readable afterwards. Integration tests check rollback on snapshot failure, simultaneous transaction readers, overwrites during response transmission, hostile ZIP paths, runtime timeouts, oversized bodies and malformed requests. These checks sample many inputs. They cannot establish equivalence for every request, timing or failure mode.
 
 See [how to run the tests](README.md#verify) and [the performance report](BENCHMARKS.md).
