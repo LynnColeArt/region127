@@ -1,0 +1,587 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="1223" viewBox="0 0 1280 1223" role="img" aria-labelledby="title desc" font-family="DejaVu Sans, sans-serif">
+<title id="title">Flocizig throughput relative to Flocigo and Floci</title>
+<desc id="desc">A log scale shows ratios of median throughput and the range of paired trials. Values above one favor Zig. The accompanying report gives the numerical results.</desc>
+<rect width="1280" height="100%" fill="#ffffff"/>
+<text x="30" y="44" fill="#17283c" font-size="28" text-anchor="start" font-weight="bold">Flocizig throughput relative to Go and Java</text>
+<text x="30" y="75" fill="#17283c" font-size="17" text-anchor="start">Values above 1× favor Zig. The horizontal axis doubles at each tick.</text>
+<circle cx="734" cy="55" r="6" fill="#066c86"/>
+<text x="747" y="60" fill="#066c86" font-size="15" text-anchor="start" font-weight="bold">Zig / Go</text>
+<circle cx="916" cy="55" r="6" fill="#ae4c11"/>
+<text x="929" y="60" fill="#ae4c11" font-size="15" text-anchor="start" font-weight="bold">Zig / Java JVM</text>
+<circle cx="1098" cy="55" r="6" fill="#6746a5"/>
+<text x="1111" y="60" fill="#6746a5" font-size="15" text-anchor="start" font-weight="bold">Zig / Java native</text>
+<rect x="16" y="165" width="1248" height="76" fill="#f2f6fa"/>
+<text x="30" y="209" fill="#17283c" font-size="15" text-anchor="start">S3 GET, 1 KiB</text>
+<text x="30" y="285" fill="#17283c" font-size="15" text-anchor="start">S3 PUT, 1 KiB</text>
+<rect x="16" y="317" width="1248" height="76" fill="#f2f6fa"/>
+<text x="30" y="361" fill="#17283c" font-size="15" text-anchor="start">S3 GET, 64 KiB</text>
+<text x="30" y="437" fill="#17283c" font-size="15" text-anchor="start">DynamoDB GetItem, hot</text>
+<rect x="16" y="469" width="1248" height="76" fill="#f2f6fa"/>
+<text x="30" y="513" fill="#17283c" font-size="15" text-anchor="start">DynamoDB GetItem, 128 keys</text>
+<text x="30" y="589" fill="#17283c" font-size="15" text-anchor="start">DynamoDB PutItem, 128 keys</text>
+<rect x="16" y="621" width="1248" height="76" fill="#f2f6fa"/>
+<text x="30" y="665" fill="#17283c" font-size="15" text-anchor="start">DynamoDB Query, 8 items</text>
+<text x="30" y="741" fill="#17283c" font-size="15" text-anchor="start">EventBridge pattern</text>
+<rect x="16" y="773" width="1248" height="76" fill="#f2f6fa"/>
+<text x="30" y="817" fill="#17283c" font-size="15" text-anchor="start">Kinesis DescribeStream</text>
+<text x="30" y="893" fill="#17283c" font-size="15" text-anchor="start">States DescribeStateMachine</text>
+<rect x="16" y="925" width="1248" height="76" fill="#f2f6fa"/>
+<text x="30" y="969" fill="#17283c" font-size="15" text-anchor="start">Lambda GetFunction</text>
+<text x="30" y="1045" fill="#17283c" font-size="15" text-anchor="start">SQS message cycle</text>
+<rect x="16" y="1077" width="1248" height="76" fill="#f2f6fa"/>
+<text x="30" y="1121" fill="#17283c" font-size="15" text-anchor="start">Vector search, 64 vectors</text>
+<text x="483.0" y="119" fill="#17283c" font-size="19" text-anchor="middle" font-weight="bold">1 client</text>
+<text x="303.0" y="154" fill="#17283c" font-size="13" text-anchor="middle">0.25×</text>
+<path d="M303.0,165 L303.0,1153" stroke="#d0dae4" stroke-width="1"/>
+<text x="363.0" y="154" fill="#17283c" font-size="13" text-anchor="middle">0.5×</text>
+<path d="M363.0,165 L363.0,1153" stroke="#d0dae4" stroke-width="1"/>
+<text x="423.0" y="154" fill="#17283c" font-size="13" text-anchor="middle" font-weight="bold">1×</text>
+<path d="M423.0,165 L423.0,1153" stroke="#718195" stroke-width="2"/>
+<text x="483.0" y="154" fill="#17283c" font-size="13" text-anchor="middle">2×</text>
+<path d="M483.0,165 L483.0,1153" stroke="#d0dae4" stroke-width="1"/>
+<text x="543.0" y="154" fill="#17283c" font-size="13" text-anchor="middle">4×</text>
+<path d="M543.0,165 L543.0,1153" stroke="#d0dae4" stroke-width="1"/>
+<text x="603.0" y="154" fill="#17283c" font-size="13" text-anchor="middle">8×</text>
+<path d="M603.0,165 L603.0,1153" stroke="#d0dae4" stroke-width="1"/>
+<text x="663.0" y="154" fill="#17283c" font-size="13" text-anchor="middle">16×</text>
+<path d="M663.0,165 L663.0,1153" stroke="#d0dae4" stroke-width="1"/>
+<g><title>S3.GET-1KiB at concurrency 1, Zig / Go 1.473×, paired range 1.195× to 1.612×</title>
+<path d="M438.5,182 L464.3,182" stroke="#066c86" stroke-width="2"/>
+<path d="M438.5,178 L438.5,186" stroke="#066c86" stroke-width="1"/>
+<path d="M464.3,178 L464.3,186" stroke="#066c86" stroke-width="1"/>
+<circle cx="456.6" cy="182" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="741" y="187" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">1.47×</text>
+</g>
+<g><title>S3.GET-1KiB at concurrency 1, Zig / Java JVM 2.131×, paired range 1.824× to 2.467×</title>
+<path d="M475.0,203 L501.2,203" stroke="#ae4c11" stroke-width="2"/>
+<path d="M475.0,199 L475.0,207" stroke="#ae4c11" stroke-width="1"/>
+<path d="M501.2,199 L501.2,207" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="488.5" cy="203" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="741" y="208" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">2.13×</text>
+</g>
+<g><title>S3.GET-1KiB at concurrency 1, Zig / Java native 3.515×, paired range 2.957× to 4.029×</title>
+<path d="M516.8,224 L543.6,224" stroke="#6746a5" stroke-width="2"/>
+<path d="M516.8,220 L516.8,228" stroke="#6746a5" stroke-width="1"/>
+<path d="M543.6,220 L543.6,228" stroke="#6746a5" stroke-width="1"/>
+<circle cx="531.8" cy="224" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="741" y="229" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">3.52×</text>
+</g>
+<g><title>S3.PUT-1KiB at concurrency 1, Zig / Go 1.379×, paired range 1.061× to 1.637×</title>
+<path d="M428.1,258 L465.7,258" stroke="#066c86" stroke-width="2"/>
+<path d="M428.1,254 L428.1,262" stroke="#066c86" stroke-width="1"/>
+<path d="M465.7,254 L465.7,262" stroke="#066c86" stroke-width="1"/>
+<circle cx="450.8" cy="258" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="741" y="263" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">1.38×</text>
+</g>
+<g><title>S3.PUT-1KiB at concurrency 1, Zig / Java JVM 2.502×, paired range 2.305× to 3.249×</title>
+<path d="M495.3,279 L525.0,279" stroke="#ae4c11" stroke-width="2"/>
+<path d="M495.3,275 L495.3,283" stroke="#ae4c11" stroke-width="1"/>
+<path d="M525.0,275 L525.0,283" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="502.4" cy="279" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="741" y="284" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">2.50×</text>
+</g>
+<g><title>S3.PUT-1KiB at concurrency 1, Zig / Java native 3.590×, paired range 2.476× to 4.772×</title>
+<path d="M501.5,300 L558.3,300" stroke="#6746a5" stroke-width="2"/>
+<path d="M501.5,296 L501.5,304" stroke="#6746a5" stroke-width="1"/>
+<path d="M558.3,296 L558.3,304" stroke="#6746a5" stroke-width="1"/>
+<circle cx="533.6" cy="300" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="741" y="305" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">3.59×</text>
+</g>
+<g><title>S3.GET-64KiB at concurrency 1, Zig / Go 1.121×, paired range 0.939× to 1.356×</title>
+<path d="M417.5,334 L449.4,334" stroke="#066c86" stroke-width="2"/>
+<path d="M417.5,330 L417.5,338" stroke="#066c86" stroke-width="1"/>
+<path d="M449.4,330 L449.4,338" stroke="#066c86" stroke-width="1"/>
+<circle cx="432.9" cy="334" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="741" y="339" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">1.12×</text>
+</g>
+<g><title>S3.GET-64KiB at concurrency 1, Zig / Java JVM 1.580×, paired range 1.295× to 1.956×</title>
+<path d="M445.4,355 L481.1,355" stroke="#ae4c11" stroke-width="2"/>
+<path d="M445.4,351 L445.4,359" stroke="#ae4c11" stroke-width="1"/>
+<path d="M481.1,351 L481.1,359" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="462.6" cy="355" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="741" y="360" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">1.58×</text>
+</g>
+<g><title>S3.GET-64KiB at concurrency 1, Zig / Java native 2.357×, paired range 1.955× to 2.847×</title>
+<path d="M481.0,376 L513.6,376" stroke="#6746a5" stroke-width="2"/>
+<path d="M481.0,372 L481.0,380" stroke="#6746a5" stroke-width="1"/>
+<path d="M513.6,372 L513.6,380" stroke="#6746a5" stroke-width="1"/>
+<circle cx="497.2" cy="376" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="741" y="381" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">2.36×</text>
+</g>
+<g><title>DDB.GetItem-hot at concurrency 1, Zig / Go 1.452×, paired range 1.176× to 2.033×</title>
+<path d="M437.0,410 L484.4,410" stroke="#066c86" stroke-width="2"/>
+<path d="M437.0,406 L437.0,414" stroke="#066c86" stroke-width="1"/>
+<path d="M484.4,406 L484.4,414" stroke="#066c86" stroke-width="1"/>
+<circle cx="455.3" cy="410" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="741" y="415" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">1.45×</text>
+</g>
+<g><title>DDB.GetItem-hot at concurrency 1, Zig / Java JVM 2.068×, paired range 1.882× to 2.557×</title>
+<path d="M477.7,431 L504.3,431" stroke="#ae4c11" stroke-width="2"/>
+<path d="M477.7,427 L477.7,435" stroke="#ae4c11" stroke-width="1"/>
+<path d="M504.3,427 L504.3,435" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="485.9" cy="431" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="741" y="436" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">2.07×</text>
+</g>
+<g><title>DDB.GetItem-hot at concurrency 1, Zig / Java native 3.434×, paired range 2.918× to 4.209×</title>
+<path d="M515.7,452 L547.4,452" stroke="#6746a5" stroke-width="2"/>
+<path d="M515.7,448 L515.7,456" stroke="#6746a5" stroke-width="1"/>
+<path d="M547.4,448 L547.4,456" stroke="#6746a5" stroke-width="1"/>
+<circle cx="529.8" cy="452" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="741" y="457" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">3.43×</text>
+</g>
+<g><title>DDB.GetItem-128 at concurrency 1, Zig / Go 1.598×, paired range 0.767× to 2.190×</title>
+<path d="M400.1,486 L490.8,486" stroke="#066c86" stroke-width="2"/>
+<path d="M400.1,482 L400.1,490" stroke="#066c86" stroke-width="1"/>
+<path d="M490.8,482 L490.8,490" stroke="#066c86" stroke-width="1"/>
+<circle cx="463.6" cy="486" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="741" y="491" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">1.60×</text>
+</g>
+<g><title>DDB.GetItem-128 at concurrency 1, Zig / Java JVM 2.667×, paired range 1.356× to 3.124×</title>
+<path d="M449.4,507 L521.6,507" stroke="#ae4c11" stroke-width="2"/>
+<path d="M449.4,503 L449.4,511" stroke="#ae4c11" stroke-width="1"/>
+<path d="M521.6,503 L521.6,511" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="507.9" cy="507" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="741" y="512" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">2.67×</text>
+</g>
+<g><title>DDB.GetItem-128 at concurrency 1, Zig / Java native 3.858×, paired range 2.112× to 4.534×</title>
+<path d="M487.7,528 L553.8,528" stroke="#6746a5" stroke-width="2"/>
+<path d="M487.7,524 L487.7,532" stroke="#6746a5" stroke-width="1"/>
+<path d="M553.8,524 L553.8,532" stroke="#6746a5" stroke-width="1"/>
+<circle cx="539.9" cy="528" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="741" y="533" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">3.86×</text>
+</g>
+<g><title>DDB.PutItem-128 at concurrency 1, Zig / Go 1.416×, paired range 0.768× to 1.700×</title>
+<path d="M400.1,562 L468.9,562" stroke="#066c86" stroke-width="2"/>
+<path d="M400.1,558 L400.1,566" stroke="#066c86" stroke-width="1"/>
+<path d="M468.9,558 L468.9,566" stroke="#066c86" stroke-width="1"/>
+<circle cx="453.1" cy="562" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="741" y="567" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">1.42×</text>
+</g>
+<g><title>DDB.PutItem-128 at concurrency 1, Zig / Java JVM 2.445×, paired range 1.851× to 2.819×</title>
+<path d="M476.3,583 L512.7,583" stroke="#ae4c11" stroke-width="2"/>
+<path d="M476.3,579 L476.3,587" stroke="#ae4c11" stroke-width="1"/>
+<path d="M512.7,579 L512.7,587" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="500.4" cy="583" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="741" y="588" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">2.45×</text>
+</g>
+<g><title>DDB.PutItem-128 at concurrency 1, Zig / Java native 3.732×, paired range 2.236× to 4.512×</title>
+<path d="M492.7,604 L553.4,604" stroke="#6746a5" stroke-width="2"/>
+<path d="M492.7,600 L492.7,608" stroke="#6746a5" stroke-width="1"/>
+<path d="M553.4,600 L553.4,608" stroke="#6746a5" stroke-width="1"/>
+<circle cx="537.0" cy="604" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="741" y="609" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">3.73×</text>
+</g>
+<g><title>DDB.Query-8 at concurrency 1, Zig / Go 2.729×, paired range 1.948× to 3.207×</title>
+<path d="M480.7,638 L523.9,638" stroke="#066c86" stroke-width="2"/>
+<path d="M480.7,634 L480.7,642" stroke="#066c86" stroke-width="1"/>
+<path d="M523.9,634 L523.9,642" stroke="#066c86" stroke-width="1"/>
+<circle cx="509.9" cy="638" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="741" y="643" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">2.73×</text>
+</g>
+<g><title>DDB.Query-8 at concurrency 1, Zig / Java JVM 1.131×, paired range 0.932× to 1.350×</title>
+<path d="M416.9,659 L449.0,659" stroke="#ae4c11" stroke-width="2"/>
+<path d="M416.9,655 L416.9,663" stroke="#ae4c11" stroke-width="1"/>
+<path d="M449.0,655 L449.0,663" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="433.6" cy="659" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="741" y="664" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">1.13×</text>
+</g>
+<g><title>DDB.Query-8 at concurrency 1, Zig / Java native 1.743×, paired range 1.151× to 1.907×</title>
+<path d="M435.1,680 L478.9,680" stroke="#6746a5" stroke-width="2"/>
+<path d="M435.1,676 L435.1,684" stroke="#6746a5" stroke-width="1"/>
+<path d="M478.9,676 L478.9,684" stroke="#6746a5" stroke-width="1"/>
+<circle cx="471.1" cy="680" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="741" y="685" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">1.74×</text>
+</g>
+<g><title>Events.Pattern at concurrency 1, Zig / Go 1.670×, paired range 1.452× to 1.787×</title>
+<path d="M455.3,714 L473.2,714" stroke="#066c86" stroke-width="2"/>
+<path d="M455.3,710 L455.3,718" stroke="#066c86" stroke-width="1"/>
+<path d="M473.2,710 L473.2,718" stroke="#066c86" stroke-width="1"/>
+<circle cx="467.4" cy="714" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="741" y="719" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">1.67×</text>
+</g>
+<g><title>Events.Pattern at concurrency 1, Zig / Java JVM 2.536×, paired range 2.150× to 2.819×</title>
+<path d="M489.3,735 L512.7,735" stroke="#ae4c11" stroke-width="2"/>
+<path d="M489.3,731 L489.3,739" stroke="#ae4c11" stroke-width="1"/>
+<path d="M512.7,731 L512.7,739" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="503.6" cy="735" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="741" y="740" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">2.54×</text>
+</g>
+<g><title>Events.Pattern at concurrency 1, Zig / Java native 3.595×, paired range 2.927× to 4.337×</title>
+<path d="M516.0,756 L550.0,756" stroke="#6746a5" stroke-width="2"/>
+<path d="M516.0,752 L516.0,760" stroke="#6746a5" stroke-width="1"/>
+<path d="M550.0,752 L550.0,760" stroke="#6746a5" stroke-width="1"/>
+<circle cx="533.8" cy="756" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="741" y="761" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">3.59×</text>
+</g>
+<g><title>Kinesis.Describe at concurrency 1, Zig / Go 1.475×, paired range 1.046× to 1.742×</title>
+<path d="M426.9,790 L471.1,790" stroke="#066c86" stroke-width="2"/>
+<path d="M426.9,786 L426.9,794" stroke="#066c86" stroke-width="1"/>
+<path d="M471.1,786 L471.1,794" stroke="#066c86" stroke-width="1"/>
+<circle cx="456.6" cy="790" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="741" y="795" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">1.48×</text>
+</g>
+<g><title>Kinesis.Describe at concurrency 1, Zig / Java JVM 2.260×, paired range 1.645× to 2.824×</title>
+<path d="M466.1,811 L512.9,811" stroke="#ae4c11" stroke-width="2"/>
+<path d="M466.1,807 L466.1,815" stroke="#ae4c11" stroke-width="1"/>
+<path d="M512.9,807 L512.9,815" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="493.6" cy="811" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="741" y="816" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">2.26×</text>
+</g>
+<g><title>Kinesis.Describe at concurrency 1, Zig / Java native 3.378×, paired range 2.469× to 5.076×</title>
+<path d="M501.2,832 L563.6,832" stroke="#6746a5" stroke-width="2"/>
+<path d="M501.2,828 L501.2,836" stroke="#6746a5" stroke-width="1"/>
+<path d="M563.6,828 L563.6,836" stroke="#6746a5" stroke-width="1"/>
+<circle cx="528.4" cy="832" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="741" y="837" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">3.38×</text>
+</g>
+<g><title>States.Describe at concurrency 1, Zig / Go 4.419×, paired range 3.635× to 5.173×</title>
+<path d="M534.7,866 L565.3,866" stroke="#066c86" stroke-width="2"/>
+<path d="M534.7,862 L534.7,870" stroke="#066c86" stroke-width="1"/>
+<path d="M565.3,862 L565.3,870" stroke="#066c86" stroke-width="1"/>
+<circle cx="551.6" cy="866" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="741" y="871" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">4.42×</text>
+</g>
+<g><title>States.Describe at concurrency 1, Zig / Java JVM 2.132×, paired range 1.891× to 2.373×</title>
+<path d="M478.1,887 L497.8,887" stroke="#ae4c11" stroke-width="2"/>
+<path d="M478.1,883 L478.1,891" stroke="#ae4c11" stroke-width="1"/>
+<path d="M497.8,883 L497.8,891" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="488.5" cy="887" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="741" y="892" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">2.13×</text>
+</g>
+<g><title>States.Describe at concurrency 1, Zig / Java native 3.206×, paired range 2.463× to 3.794×</title>
+<path d="M501.0,908 L538.4,908" stroke="#6746a5" stroke-width="2"/>
+<path d="M501.0,904 L501.0,912" stroke="#6746a5" stroke-width="1"/>
+<path d="M538.4,904 L538.4,912" stroke="#6746a5" stroke-width="1"/>
+<circle cx="523.8" cy="908" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="741" y="913" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">3.21×</text>
+</g>
+<g><title>Lambda.GetFunction at concurrency 1, Zig / Go 1.254×, paired range 0.995× to 1.452×</title>
+<path d="M422.5,942 L455.3,942" stroke="#066c86" stroke-width="2"/>
+<path d="M422.5,938 L422.5,946" stroke="#066c86" stroke-width="1"/>
+<path d="M455.3,938 L455.3,946" stroke="#066c86" stroke-width="1"/>
+<circle cx="442.6" cy="942" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="741" y="947" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">1.25×</text>
+</g>
+<g><title>Lambda.GetFunction at concurrency 1, Zig / Java JVM 1.899×, paired range 1.205× to 2.090×</title>
+<path d="M439.1,963 L486.8,963" stroke="#ae4c11" stroke-width="2"/>
+<path d="M439.1,959 L439.1,967" stroke="#ae4c11" stroke-width="1"/>
+<path d="M486.8,959 L486.8,967" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="478.5" cy="963" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="741" y="968" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">1.90×</text>
+</g>
+<g><title>Lambda.GetFunction at concurrency 1, Zig / Java native 2.643×, paired range 1.593× to 2.987×</title>
+<path d="M463.3,984 L517.7,984" stroke="#6746a5" stroke-width="2"/>
+<path d="M463.3,980 L463.3,988" stroke="#6746a5" stroke-width="1"/>
+<path d="M517.7,980 L517.7,988" stroke="#6746a5" stroke-width="1"/>
+<circle cx="507.1" cy="984" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="741" y="989" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">2.64×</text>
+</g>
+<g><title>SQS.Cycle at concurrency 1, Zig / Go 1.035×, paired range 0.897× to 1.118×</title>
+<path d="M413.6,1018 L432.6,1018" stroke="#066c86" stroke-width="2"/>
+<path d="M413.6,1014 L413.6,1022" stroke="#066c86" stroke-width="1"/>
+<path d="M432.6,1014 L432.6,1022" stroke="#066c86" stroke-width="1"/>
+<circle cx="426.0" cy="1018" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="741" y="1023" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">1.04×</text>
+</g>
+<g><title>SQS.Cycle at concurrency 1, Zig / Java JVM 1.590×, paired range 1.322× to 1.821×</title>
+<path d="M447.1,1039 L474.9,1039" stroke="#ae4c11" stroke-width="2"/>
+<path d="M447.1,1035 L447.1,1043" stroke="#ae4c11" stroke-width="1"/>
+<path d="M474.9,1035 L474.9,1043" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="463.1" cy="1039" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="741" y="1044" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">1.59×</text>
+</g>
+<g><title>SQS.Cycle at concurrency 1, Zig / Java native 2.232×, paired range 1.919× to 2.609×</title>
+<path d="M479.4,1060 L506.0,1060" stroke="#6746a5" stroke-width="2"/>
+<path d="M479.4,1056 L479.4,1064" stroke="#6746a5" stroke-width="1"/>
+<path d="M506.0,1056 L506.0,1064" stroke="#6746a5" stroke-width="1"/>
+<circle cx="492.5" cy="1060" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="741" y="1065" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">2.23×</text>
+</g>
+<g><title>Vectors.Search-64 at concurrency 1, Zig / Go 1.549×, paired range 1.065× to 1.767×</title>
+<path d="M428.5,1094 L472.3,1094" stroke="#066c86" stroke-width="2"/>
+<path d="M428.5,1090 L428.5,1098" stroke="#066c86" stroke-width="1"/>
+<path d="M472.3,1090 L472.3,1098" stroke="#066c86" stroke-width="1"/>
+<circle cx="460.9" cy="1094" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="741" y="1099" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">1.55×</text>
+</g>
+<text x="741" y="1120" fill="#677585" font-size="14" text-anchor="end">n/a</text>
+<text x="741" y="1141" fill="#677585" font-size="14" text-anchor="end">n/a</text>
+<text x="971.0" y="119" fill="#17283c" font-size="19" text-anchor="middle" font-weight="bold">8 clients</text>
+<text x="791.0" y="154" fill="#17283c" font-size="13" text-anchor="middle">0.25×</text>
+<path d="M791.0,165 L791.0,1153" stroke="#d0dae4" stroke-width="1"/>
+<text x="851.0" y="154" fill="#17283c" font-size="13" text-anchor="middle">0.5×</text>
+<path d="M851.0,165 L851.0,1153" stroke="#d0dae4" stroke-width="1"/>
+<text x="911.0" y="154" fill="#17283c" font-size="13" text-anchor="middle" font-weight="bold">1×</text>
+<path d="M911.0,165 L911.0,1153" stroke="#718195" stroke-width="2"/>
+<text x="971.0" y="154" fill="#17283c" font-size="13" text-anchor="middle">2×</text>
+<path d="M971.0,165 L971.0,1153" stroke="#d0dae4" stroke-width="1"/>
+<text x="1031.0" y="154" fill="#17283c" font-size="13" text-anchor="middle">4×</text>
+<path d="M1031.0,165 L1031.0,1153" stroke="#d0dae4" stroke-width="1"/>
+<text x="1091.0" y="154" fill="#17283c" font-size="13" text-anchor="middle">8×</text>
+<path d="M1091.0,165 L1091.0,1153" stroke="#d0dae4" stroke-width="1"/>
+<text x="1151.0" y="154" fill="#17283c" font-size="13" text-anchor="middle">16×</text>
+<path d="M1151.0,165 L1151.0,1153" stroke="#d0dae4" stroke-width="1"/>
+<g><title>S3.GET-1KiB at concurrency 8, Zig / Go 1.331×, paired range 0.836× to 1.722×</title>
+<path d="M895.4,182 L958.0,182" stroke="#066c86" stroke-width="2"/>
+<path d="M895.4,178 L895.4,186" stroke="#066c86" stroke-width="1"/>
+<path d="M958.0,178 L958.0,186" stroke="#066c86" stroke-width="1"/>
+<circle cx="935.7" cy="182" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="1229" y="187" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">1.33×</text>
+</g>
+<g><title>S3.GET-1KiB at concurrency 8, Zig / Java JVM 2.346×, paired range 1.293× to 3.100×</title>
+<path d="M933.3,203 L1008.9,203" stroke="#ae4c11" stroke-width="2"/>
+<path d="M933.3,199 L933.3,207" stroke="#ae4c11" stroke-width="1"/>
+<path d="M1008.9,199 L1008.9,207" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="984.8" cy="203" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="1229" y="208" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">2.35×</text>
+</g>
+<g><title>S3.GET-1KiB at concurrency 8, Zig / Java native 3.789×, paired range 1.886× to 5.073×</title>
+<path d="M965.9,224 L1051.6,224" stroke="#6746a5" stroke-width="2"/>
+<path d="M965.9,220 L965.9,228" stroke="#6746a5" stroke-width="1"/>
+<path d="M1051.6,220 L1051.6,228" stroke="#6746a5" stroke-width="1"/>
+<circle cx="1026.3" cy="224" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="1229" y="229" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">3.79×</text>
+</g>
+<g><title>S3.PUT-1KiB at concurrency 8, Zig / Go 1.403×, paired range 0.889× to 1.818×</title>
+<path d="M900.8,258 L962.7,258" stroke="#066c86" stroke-width="2"/>
+<path d="M900.8,254 L900.8,262" stroke="#066c86" stroke-width="1"/>
+<path d="M962.7,254 L962.7,262" stroke="#066c86" stroke-width="1"/>
+<circle cx="940.3" cy="258" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="1229" y="263" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">1.40×</text>
+</g>
+<g><title>S3.PUT-1KiB at concurrency 8, Zig / Java JVM 2.266×, paired range 1.810× to 4.365×</title>
+<path d="M962.4,279 L1038.6,279" stroke="#ae4c11" stroke-width="2"/>
+<path d="M962.4,275 L962.4,283" stroke="#ae4c11" stroke-width="1"/>
+<path d="M1038.6,275 L1038.6,283" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="981.8" cy="279" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="1229" y="284" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">2.27×</text>
+</g>
+<g><title>S3.PUT-1KiB at concurrency 8, Zig / Java native 3.452×, paired range 2.600× to 4.806×</title>
+<path d="M993.7,300 L1046.9,300" stroke="#6746a5" stroke-width="2"/>
+<path d="M993.7,296 L993.7,304" stroke="#6746a5" stroke-width="1"/>
+<path d="M1046.9,296 L1046.9,304" stroke="#6746a5" stroke-width="1"/>
+<circle cx="1018.2" cy="300" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="1229" y="305" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">3.45×</text>
+</g>
+<g><title>S3.GET-64KiB at concurrency 8, Zig / Go 1.404×, paired range 0.862× to 2.106×</title>
+<path d="M898.1,334 L975.5,334" stroke="#066c86" stroke-width="2"/>
+<path d="M898.1,330 L898.1,338" stroke="#066c86" stroke-width="1"/>
+<path d="M975.5,330 L975.5,338" stroke="#066c86" stroke-width="1"/>
+<circle cx="940.4" cy="334" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="1229" y="339" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">1.40×</text>
+</g>
+<g><title>S3.GET-64KiB at concurrency 8, Zig / Java JVM 2.138×, paired range 1.186× to 2.640×</title>
+<path d="M925.8,355 L995.0,355" stroke="#ae4c11" stroke-width="2"/>
+<path d="M925.8,351 L925.8,359" stroke="#ae4c11" stroke-width="1"/>
+<path d="M995.0,351 L995.0,359" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="976.8" cy="355" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="1229" y="360" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">2.14×</text>
+</g>
+<g><title>S3.GET-64KiB at concurrency 8, Zig / Java native 3.287×, paired range 1.706× to 5.930×</title>
+<path d="M957.2,376 L1065.1,376" stroke="#6746a5" stroke-width="2"/>
+<path d="M957.2,372 L957.2,380" stroke="#6746a5" stroke-width="1"/>
+<path d="M1065.1,372 L1065.1,380" stroke="#6746a5" stroke-width="1"/>
+<circle cx="1014.0" cy="376" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="1229" y="381" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">3.29×</text>
+</g>
+<g><title>DDB.GetItem-hot at concurrency 8, Zig / Go 1.692×, paired range 1.237× to 2.662×</title>
+<path d="M929.4,410 L995.7,410" stroke="#066c86" stroke-width="2"/>
+<path d="M929.4,406 L929.4,414" stroke="#066c86" stroke-width="1"/>
+<path d="M995.7,406 L995.7,414" stroke="#066c86" stroke-width="1"/>
+<circle cx="956.5" cy="410" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="1229" y="415" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">1.69×</text>
+</g>
+<g><title>DDB.GetItem-hot at concurrency 8, Zig / Java JVM 2.435×, paired range 1.941× to 3.557×</title>
+<path d="M968.4,431 L1020.8,431" stroke="#ae4c11" stroke-width="2"/>
+<path d="M968.4,427 L968.4,435" stroke="#ae4c11" stroke-width="1"/>
+<path d="M1020.8,427 L1020.8,435" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="988.0" cy="431" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="1229" y="436" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">2.44×</text>
+</g>
+<g><title>DDB.GetItem-hot at concurrency 8, Zig / Java native 3.839×, paired range 2.682× to 9.331×</title>
+<path d="M996.4,452 L1104.3,452" stroke="#6746a5" stroke-width="2"/>
+<path d="M996.4,448 L996.4,456" stroke="#6746a5" stroke-width="1"/>
+<path d="M1104.3,448 L1104.3,456" stroke="#6746a5" stroke-width="1"/>
+<circle cx="1027.4" cy="452" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="1229" y="457" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">3.84×</text>
+</g>
+<g><title>DDB.GetItem-128 at concurrency 8, Zig / Go 2.188×, paired range 1.133× to 2.422×</title>
+<path d="M921.8,486 L987.6,486" stroke="#066c86" stroke-width="2"/>
+<path d="M921.8,482 L921.8,490" stroke="#066c86" stroke-width="1"/>
+<path d="M987.6,482 L987.6,490" stroke="#066c86" stroke-width="1"/>
+<circle cx="978.8" cy="486" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="1229" y="491" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">2.19×</text>
+</g>
+<g><title>DDB.GetItem-128 at concurrency 8, Zig / Java JVM 3.122×, paired range 2.123× to 3.945×</title>
+<path d="M976.2,507 L1029.8,507" stroke="#ae4c11" stroke-width="2"/>
+<path d="M976.2,503 L976.2,511" stroke="#ae4c11" stroke-width="1"/>
+<path d="M1029.8,503 L1029.8,511" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="1009.6" cy="507" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="1229" y="512" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">3.12×</text>
+</g>
+<g><title>DDB.GetItem-128 at concurrency 8, Zig / Java native 4.479×, paired range 1.862× to 5.364×</title>
+<path d="M964.8,528 L1056.4,528" stroke="#6746a5" stroke-width="2"/>
+<path d="M964.8,524 L964.8,532" stroke="#6746a5" stroke-width="1"/>
+<path d="M1056.4,524 L1056.4,532" stroke="#6746a5" stroke-width="1"/>
+<circle cx="1040.8" cy="528" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="1229" y="533" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">4.48×</text>
+</g>
+<g><title>DDB.PutItem-128 at concurrency 8, Zig / Go 1.666×, paired range 0.403× to 2.052×</title>
+<path d="M832.4,562 L973.2,562" stroke="#066c86" stroke-width="2"/>
+<path d="M832.4,558 L832.4,566" stroke="#066c86" stroke-width="1"/>
+<path d="M973.2,558 L973.2,566" stroke="#066c86" stroke-width="1"/>
+<circle cx="955.2" cy="562" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="1229" y="567" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">1.67×</text>
+</g>
+<g><title>DDB.PutItem-128 at concurrency 8, Zig / Java JVM 2.718×, paired range 0.796× to 4.208×</title>
+<path d="M891.3,583 L1035.4,583" stroke="#ae4c11" stroke-width="2"/>
+<path d="M891.3,579 L891.3,587" stroke="#ae4c11" stroke-width="1"/>
+<path d="M1035.4,579 L1035.4,587" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="997.5" cy="583" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="1229" y="588" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">2.72×</text>
+</g>
+<g><title>DDB.PutItem-128 at concurrency 8, Zig / Java native 4.105×, paired range 1.340× to 5.191×</title>
+<path d="M936.3,604 L1053.6,604" stroke="#6746a5" stroke-width="2"/>
+<path d="M936.3,600 L936.3,608" stroke="#6746a5" stroke-width="1"/>
+<path d="M1053.6,600 L1053.6,608" stroke="#6746a5" stroke-width="1"/>
+<circle cx="1033.2" cy="604" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="1229" y="609" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">4.10×</text>
+</g>
+<g><title>DDB.Query-8 at concurrency 8, Zig / Go 7.623×, paired range 3.968× to 9.923×</title>
+<path d="M1030.3,638 L1109.6,638" stroke="#066c86" stroke-width="2"/>
+<path d="M1030.3,634 L1030.3,642" stroke="#066c86" stroke-width="1"/>
+<path d="M1109.6,634 L1109.6,642" stroke="#066c86" stroke-width="1"/>
+<circle cx="1086.8" cy="638" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="1229" y="643" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">7.62×</text>
+</g>
+<g><title>DDB.Query-8 at concurrency 8, Zig / Java JVM 1.263×, paired range 0.782× to 1.627×</title>
+<path d="M889.8,659 L953.2,659" stroke="#ae4c11" stroke-width="2"/>
+<path d="M889.8,655 L889.8,663" stroke="#ae4c11" stroke-width="1"/>
+<path d="M953.2,655 L953.2,663" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="931.2" cy="659" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="1229" y="664" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">1.26×</text>
+</g>
+<g><title>DDB.Query-8 at concurrency 8, Zig / Java native 2.061×, paired range 1.133× to 2.527×</title>
+<path d="M921.8,680 L991.2,680" stroke="#6746a5" stroke-width="2"/>
+<path d="M921.8,676 L921.8,684" stroke="#6746a5" stroke-width="1"/>
+<path d="M991.2,676 L991.2,684" stroke="#6746a5" stroke-width="1"/>
+<circle cx="973.6" cy="680" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="1229" y="685" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">2.06×</text>
+</g>
+<g><title>Events.Pattern at concurrency 8, Zig / Go 2.106×, paired range 1.543× to 2.645×</title>
+<path d="M948.6,714 L995.2,714" stroke="#066c86" stroke-width="2"/>
+<path d="M948.6,710 L948.6,718" stroke="#066c86" stroke-width="1"/>
+<path d="M995.2,710 L995.2,718" stroke="#066c86" stroke-width="1"/>
+<circle cx="975.5" cy="714" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="1229" y="719" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">2.11×</text>
+</g>
+<g><title>Events.Pattern at concurrency 8, Zig / Java JVM 2.552×, paired range 1.584× to 5.169×</title>
+<path d="M950.8,735 L1053.2,735" stroke="#ae4c11" stroke-width="2"/>
+<path d="M950.8,731 L950.8,739" stroke="#ae4c11" stroke-width="1"/>
+<path d="M1053.2,731 L1053.2,739" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="992.1" cy="735" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="1229" y="740" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">2.55×</text>
+</g>
+<g><title>Events.Pattern at concurrency 8, Zig / Java native 3.587×, paired range 2.399× to 4.984×</title>
+<path d="M986.7,756 L1050.0,756" stroke="#6746a5" stroke-width="2"/>
+<path d="M986.7,752 L986.7,760" stroke="#6746a5" stroke-width="1"/>
+<path d="M1050.0,752 L1050.0,760" stroke="#6746a5" stroke-width="1"/>
+<circle cx="1021.6" cy="756" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="1229" y="761" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">3.59×</text>
+</g>
+<g><title>Kinesis.Describe at concurrency 8, Zig / Go 1.735×, paired range 1.076× to 2.369×</title>
+<path d="M917.3,790 L985.7,790" stroke="#066c86" stroke-width="2"/>
+<path d="M917.3,786 L917.3,794" stroke="#066c86" stroke-width="1"/>
+<path d="M985.7,786 L985.7,794" stroke="#066c86" stroke-width="1"/>
+<circle cx="958.7" cy="790" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="1229" y="795" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">1.74×</text>
+</g>
+<g><title>Kinesis.Describe at concurrency 8, Zig / Java JVM 2.603×, paired range 1.649× to 3.953×</title>
+<path d="M954.3,811 L1030.0,811" stroke="#ae4c11" stroke-width="2"/>
+<path d="M954.3,807 L954.3,815" stroke="#ae4c11" stroke-width="1"/>
+<path d="M1030.0,807 L1030.0,815" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="993.8" cy="811" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="1229" y="816" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">2.60×</text>
+</g>
+<g><title>Kinesis.Describe at concurrency 8, Zig / Java native 4.535×, paired range 2.534× to 5.891×</title>
+<path d="M991.5,832 L1064.5,832" stroke="#6746a5" stroke-width="2"/>
+<path d="M991.5,828 L991.5,836" stroke="#6746a5" stroke-width="1"/>
+<path d="M1064.5,828 L1064.5,836" stroke="#6746a5" stroke-width="1"/>
+<circle cx="1041.9" cy="832" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="1229" y="837" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">4.54×</text>
+</g>
+<g><title>States.Describe at concurrency 8, Zig / Go 4.956×, paired range 3.529× to 6.164×</title>
+<path d="M1020.2,866 L1068.4,866" stroke="#066c86" stroke-width="2"/>
+<path d="M1020.2,862 L1020.2,870" stroke="#066c86" stroke-width="1"/>
+<path d="M1068.4,862 L1068.4,870" stroke="#066c86" stroke-width="1"/>
+<circle cx="1049.5" cy="866" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="1229" y="871" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">4.96×</text>
+</g>
+<g><title>States.Describe at concurrency 8, Zig / Java JVM 2.883×, paired range 2.174× to 4.069×</title>
+<path d="M978.2,887 L1032.5,887" stroke="#ae4c11" stroke-width="2"/>
+<path d="M978.2,883 L978.2,891" stroke="#ae4c11" stroke-width="1"/>
+<path d="M1032.5,883 L1032.5,891" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="1002.7" cy="887" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="1229" y="892" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">2.88×</text>
+</g>
+<g><title>States.Describe at concurrency 8, Zig / Java native 3.912×, paired range 2.666× to 4.959×</title>
+<path d="M995.9,908 L1049.6,908" stroke="#6746a5" stroke-width="2"/>
+<path d="M995.9,904 L995.9,912" stroke="#6746a5" stroke-width="1"/>
+<path d="M1049.6,904 L1049.6,912" stroke="#6746a5" stroke-width="1"/>
+<circle cx="1029.1" cy="908" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="1229" y="913" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">3.91×</text>
+</g>
+<g><title>Lambda.GetFunction at concurrency 8, Zig / Go 1.313×, paired range 0.821× to 1.985×</title>
+<path d="M893.9,942 L970.4,942" stroke="#066c86" stroke-width="2"/>
+<path d="M893.9,938 L893.9,946" stroke="#066c86" stroke-width="1"/>
+<path d="M970.4,938 L970.4,946" stroke="#066c86" stroke-width="1"/>
+<circle cx="934.6" cy="942" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="1229" y="947" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">1.31×</text>
+</g>
+<g><title>Lambda.GetFunction at concurrency 8, Zig / Java JVM 1.941×, paired range 1.113× to 2.928×</title>
+<path d="M920.3,963 L1004.0,963" stroke="#ae4c11" stroke-width="2"/>
+<path d="M920.3,959 L920.3,967" stroke="#ae4c11" stroke-width="1"/>
+<path d="M1004.0,959 L1004.0,967" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="968.4" cy="963" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="1229" y="968" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">1.94×</text>
+</g>
+<g><title>Lambda.GetFunction at concurrency 8, Zig / Java native 3.134×, paired range 1.177× to 4.639×</title>
+<path d="M925.1,984 L1043.8,984" stroke="#6746a5" stroke-width="2"/>
+<path d="M925.1,980 L925.1,988" stroke="#6746a5" stroke-width="1"/>
+<path d="M1043.8,980 L1043.8,988" stroke="#6746a5" stroke-width="1"/>
+<circle cx="1009.9" cy="984" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="1229" y="989" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">3.13×</text>
+</g>
+<g><title>SQS.Cycle at concurrency 8, Zig / Go 1.187×, paired range 0.697× to 1.584×</title>
+<path d="M879.7,1018 L950.8,1018" stroke="#066c86" stroke-width="2"/>
+<path d="M879.7,1014 L879.7,1022" stroke="#066c86" stroke-width="1"/>
+<path d="M950.8,1014 L950.8,1022" stroke="#066c86" stroke-width="1"/>
+<circle cx="925.8" cy="1018" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="1229" y="1023" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">1.19×</text>
+</g>
+<g><title>SQS.Cycle at concurrency 8, Zig / Java JVM 1.847×, paired range 0.940× to 2.605×</title>
+<path d="M905.7,1039 L993.9,1039" stroke="#ae4c11" stroke-width="2"/>
+<path d="M905.7,1035 L905.7,1043" stroke="#ae4c11" stroke-width="1"/>
+<path d="M993.9,1035 L993.9,1043" stroke="#ae4c11" stroke-width="1"/>
+<circle cx="964.1" cy="1039" r="6" stroke="white" stroke-width="1.5" fill="#ae4c11"/>
+<text x="1229" y="1044" fill="#ae4c11" font-size="14" text-anchor="end" font-weight="bold">1.85×</text>
+</g>
+<g><title>SQS.Cycle at concurrency 8, Zig / Java native 2.289×, paired range 1.740× to 3.324×</title>
+<path d="M958.9,1060 L1015.0,1060" stroke="#6746a5" stroke-width="2"/>
+<path d="M958.9,1056 L958.9,1064" stroke="#6746a5" stroke-width="1"/>
+<path d="M1015.0,1056 L1015.0,1064" stroke="#6746a5" stroke-width="1"/>
+<circle cx="982.7" cy="1060" r="6" stroke="white" stroke-width="1.5" fill="#6746a5"/>
+<text x="1229" y="1065" fill="#6746a5" font-size="14" text-anchor="end" font-weight="bold">2.29×</text>
+</g>
+<g><title>Vectors.Search-64 at concurrency 8, Zig / Go 1.802×, paired range 1.096× to 3.369×</title>
+<path d="M918.9,1094 L1016.1,1094" stroke="#066c86" stroke-width="2"/>
+<path d="M918.9,1090 L918.9,1098" stroke="#066c86" stroke-width="1"/>
+<path d="M1016.1,1090 L1016.1,1098" stroke="#066c86" stroke-width="1"/>
+<circle cx="962.0" cy="1094" r="6" stroke="white" stroke-width="1.5" fill="#066c86"/>
+<text x="1229" y="1099" fill="#066c86" font-size="14" text-anchor="end" font-weight="bold">1.80×</text>
+</g>
+<text x="1229" y="1120" fill="#677585" font-size="14" text-anchor="end">n/a</text>
+<text x="1229" y="1141" fill="#677585" font-size="14" text-anchor="end">n/a</text>
+<text x="30" y="1182" fill="#17283c" font-size="15" text-anchor="start">Dots show ratios of median operations per second. Lines span the 8 individual round ratios.</text>
+<text x="30" y="1206" fill="#52657a" font-size="14" text-anchor="start">SQS uses three HTTP requests per cycle. Java returned an unknown operation for vector bucket creation.</text>
+</svg>

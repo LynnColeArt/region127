@@ -6,7 +6,7 @@ from pathlib import Path
 from statistics import median
 
 from run import collect
-from summary import CASES, read
+from summary import CASES, display, read
 
 BUILDS = ("zig-host", "go-v1", "zig-v2", "go-v2")
 LABELS = ("Zig host", "Go v1", "Zig v2", "Go v2")
@@ -48,8 +48,8 @@ def report(rows, rounds):
         busy = [float(p["host_busy_pct"]) for p in proc]
         startup = median(float(p["startup_ms"]) for p in proc)
         peak = median(int(p["peak_rss_kib"]) for p in proc)/1024
-        print(f"| {label} | {int(proc[0]['bytes']):,} | {startup:.2f} ms | {peak:.2f} MiB | "
-              f"{min(busy):.2f}–{max(busy):.2f}% |")
+        print(f"| {label} | {int(proc[0]['bytes']):,} | {display(startup)} ms | {display(peak)} MiB | "
+              f"{display(min(busy))}–{display(max(busy))}% |")
     print("\n| Throughput comparison | Higher median | Led all rounds | Faster paired runs | "
           "Lower p95 | Range of ratios |")
     print("| --- | ---: | ---: | ---: | ---: | ---: |")
@@ -61,16 +61,16 @@ def report(rows, rounds):
         paired = sum(x > 1 for p in splits for x in p)
         n = len(CASES)
         print(f"| {LABELS[i]} / {LABELS[j]} | {wins}/{n} | {all_rounds}/{n} | {paired}/{n*rounds} | "
-              f"{lower}/{n} | {min(ratios):.2f}–{max(ratios):.2f}× |")
+              f"{lower}/{n} | {display(min(ratios))}–{display(max(ratios))}× |")
     print("\nThroughput is in operations per second. Each build column shows a median. "
           "The ratios use unrounded values. Wins count individual rounds in which Zig v2 beat Go v2.\n")
     print("| Operation | Clients | Zig host | Go v1 | Zig v2 | Go v2 | Host / v1 | v2 / v2 | Wins |")
     print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     for case in CASES:
-        rates = [f"{median(series(i,case)):,.0f}" for i in range(len(BUILDS))]
+        rates = [display(median(series(i, case)), 0) for i in range(len(BUILDS))]
         host, _ = pairs(case, 0, 1)
         v2, paired = pairs(case, 2, 3)
-        print("| " + " | ".join([*case, *rates, f"{host:.2f}×", f"{v2:.2f}×",
+        print("| " + " | ".join([*case, *rates, f"{display(host)}×", f"{display(v2)}×",
                                 f"{sum(x>1 for x in paired)}/{rounds}"]) + " |")
 
 

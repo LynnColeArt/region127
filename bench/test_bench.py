@@ -64,6 +64,9 @@ class Matrix(unittest.TestCase):
             self.assertNotIn((summary.VECTORS, "8", "java"), ratios)
             self.assertNotIn((summary.VECTORS, "8", "native"), ratios)
             self.assertEqual(len(list(summary.table(rows))), 28)
+            self.assertEqual(list(summary.outcomes(rows))[2],
+                             "| Go | 26/26 | 26/26 | 52/52 | 0/26 | 0/26 | 0/26 | 1.88–1.88× |")
+            self.assertIn("14.00 ms", list(summary.resources(rows))[2])
             with redirect_stdout(io.StringIO()) as buf:
                 chart.render(rows, 2)
             doc = ET.fromstring(buf.getvalue())
@@ -102,6 +105,12 @@ class Matrix(unittest.TestCase):
                         continue
                     values = [r for r in rows if (r["server"], r["op"], r["clients"]) == (name, op, n)]
                     self.assertEqual(samples, [[float(r[f]) for f in explorer.MEASURES] for r in reversed(values)])
+
+    def test_round_half_up_for_the_browser_and_report(self):
+        self.assertEqual(summary.display(4.465), "4.47")
+        self.assertEqual(summary.display(10.125), "10.13")
+        self.assertEqual(summary.display(1234.5, 0), "1,235")
+        self.assertEqual(summary.display(1), "1.00")
 
     def test_cpu_uses_the_interval(self):
         self.assertEqual(run.cpu_percent((3, 10), (10, 20)), "70.00")
@@ -189,6 +198,36 @@ class Matrix(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit, "changed"):
                         checkpoint.resume(root, csv.writer(failed))
                     self.assertEqual(failed.getvalue(), "")
+
+
+class PublishedResults(unittest.TestCase):
+    directory = Path(__file__).resolve().parent
+
+    def test_server_reports_match_measurements(self):
+        for suffix, report, rounds, plot in (
+            ("", "../BENCHMARKS.md", 8, "comparison.svg"),
+            ("-jvm", "JVM.md", 6, "jvm.svg"),
+            ("-before-allocator", "BEFORE.md", 8, None),
+        ):
+            with self.subTest(report=report):
+                required = summary.SERVERS if rounds == 6 else (*summary.SERVERS, "native")
+                rows = summary.read(self.directory / f"results{suffix}.csv", rounds, required=required)
+                content = (self.directory / report).read_text(encoding="utf-8")
+                for render in (summary.outcomes, summary.resources):
+                    self.assertIn("\n".join(render(rows)), content, render.__name__)
+                if plot:
+                    self.assertIn("\n".join(summary.table(rows)), content)
+                    with redirect_stdout(io.StringIO()) as output:
+                        chart.render(rows, rounds)
+                    self.assertEqual((self.directory / plot).read_text(encoding="utf-8"), output.getvalue())
+                if not suffix:
+                    self.assertEqual(explorer.PAGE.read_text(encoding="utf-8"), explorer.render(rows))
+
+    def test_target_tables_match_measurements(self):
+        rows = summary.read(self.directory / "results-targets.csv", 8, required=targets.BUILDS)
+        with redirect_stdout(io.StringIO()) as output:
+            targets.report(rows, 8)
+        self.assertIn(output.getvalue().strip(), (self.directory / "TARGETS.md").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

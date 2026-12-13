@@ -4,7 +4,7 @@ import math
 from pathlib import Path
 import sys
 
-from summary import COMMON, LABEL, VECTORS, comparisons, read, servers
+from summary import COMMON, LABEL, VECTORS, comparisons, display, read, servers
 
 COLORS = {"go": "#066c86", "java": "#ae4c11", "native": "#6746a5"}
 LABELS = ("S3 GET, 1 KiB", "S3 PUT, 1 KiB", "S3 GET, 64 KiB", "DynamoDB GetItem, hot",
@@ -75,7 +75,7 @@ def render(rows, rounds):
                 for v in (lo, hi):
                     line(x(v), y - 4, x(v), y + 4, color)
                 print(f'<circle cx="{x(ratio):.1f}" cy="{y}" r="6" stroke="white" stroke-width="1.5" fill="{color}"/>')
-                text(left + width + 78, y + 5, f"{ratio:.2f}×", 14, color, "end", True)
+                text(left + width + 78, y + 5, f"{display(ratio)}×", 14, color, "end", True)
                 print("</g>")
     text(30, end + 29, f"Dots show ratios of median operations per second. Lines span the {rounds} individual round ratios.", 15)
     text(30, end + 53, "SQS uses three HTTP requests per cycle. Java returned an unknown operation for vector bucket creation.", 14, "#52657a")
