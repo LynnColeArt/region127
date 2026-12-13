@@ -60,6 +60,7 @@ def main():
     parser.add_argument("--mode", choices=("Debug", "ReleaseSafe", "both"), default="Debug")
     parser.add_argument("--go", type=Path, help="Flocigo source repository for live differential checks")
     parser.add_argument("--sdk", action="store_true", help="also run the boto3 suite in this Python environment")
+    parser.add_argument("--go-sdk", action="store_true", help="also test with the AWS SDK for Go v2")
     args = parser.parse_args()
     os.environ["SERVER"] = str(DEFAULT)
     os.environ.pop("RUNTIME_FLAGS", None)
@@ -86,6 +87,8 @@ def main():
                 run(sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", suite + ".py")
             if args.sdk:
                 run(sys.executable, "tests/sdk.py")
+            if args.go_sdk:
+                run(sys.executable, "tests/go_sdk.py")
             print(mode, "passed", flush=True)
 
 
