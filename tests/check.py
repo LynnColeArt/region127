@@ -1,0 +1,91 @@
+"""Build and verify Flocizig in Debug, ReleaseSafe or both modes."""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from support import ROOT, DEFAULT
+
+
+def run(*args, cwd=ROOT, env=None):
+    print("+", " ".join(map(str, args)), flush=True)
+    subprocess.run(args, cwd=cwd, check=True, env=env)
+
+
+def build_go(repository, work):
+    # The source checkout can contain unrelated changes. Compare its exact
+    # committed revision and leave the checkout alone, including build files.
+    run("git", "log", "-1", "--format=%H %s", cwd=repository)
+    tar = work / "go.tar"
+    run("git", "archive", "-o", tar, "HEAD", cwd=repository)
+    run("tar", "-xf", tar, cwd=work)
+    server = work / "flocigo"
+    run("go", "test", "./...", cwd=work)
+    run("go", "build", "-trimpath", "-ldflags=-s -w", "-o", server, "./cmd/floci",
+        cwd=work, env={**os.environ, "CGO_ENABLED": "0"})
+    return server
+
+
+def go_smoke(server):
+    """Rerun the original smoke tests and record a single known Go discrepancy."""
+    import http_test
+    http_test.server = server
+
+    class Results(unittest.TextTestResult):
+        def addFailure(self, test, error):
+            # Keep the same positive assertion in the Zig test. Recognize
+            # only Flocigo's exact SET title = :t tokenizer failure here.
+            args = error[1].args
+            if (test.id() == "http_test.API.test_update" and len(args) == 1
+                    and isinstance(args[0], tuple) and args[0][:3] == ("POST", "/ddb/", 400)
+                    and len(args[0]) == 4 and json.loads(args[0][3]) == {
+                        "__type": "com.amazonaws.dynamodb.v20120810#ValidationException",
+                        "message": "Invalid UpdateExpression: An expression attribute value used in the "
+                                   "UpdateExpression is not defined; attribute value: t"}):
+                print("Known Go discrepancy: test_update rejects the bound :t value", flush=True)
+                return self.addExpectedFailure(test, error)
+            return super().addFailure(test, error)
+
+    tests = unittest.defaultTestLoader.loadTestsFromModule(http_test)
+    if not unittest.TextTestRunner(resultclass=Results).run(tests).wasSuccessful():
+        raise SystemExit("Flocigo smoke tests failed")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", choices=("Debug", "ReleaseSafe", "both"), default="Debug")
+    parser.add_argument("--go", type=Path, help="Flocigo source repository for live differential checks")
+    parser.add_argument("--sdk", action="store_true", help="also run the boto3 suite in this Python environment")
+    args = parser.parse_args()
+    os.environ["SERVER"] = str(DEFAULT)
+    os.environ.pop("RUNTIME_FLAGS", None)
+    run("zig", "version")
+    run("zig", "fmt", "--check", "build.zig", "build.zig.zon", "src", "examples")
+    if args.sdk:
+        run(sys.executable, "-c", "import boto3; print('boto3', boto3.__version__)")
+    with tempfile.TemporaryDirectory() as tmp:
+        go = build_go(args.go.resolve(), Path(tmp)) if args.go else None
+        if go:
+            go_smoke(go)
+        for mode in (("Debug", "ReleaseSafe") if args.mode == "both" else (args.mode,)):
+            optimize = "-Doptimize=" + mode
+            run("zig", "build", "test", optimize, "--summary", "all")
+            run("zig", "build", "example", optimize)
+            run("zig", "build", optimize)
+            if go:
+                run(sys.executable, "tests/parity.py", go, "--zig", DEFAULT)
+            else:
+                run(sys.executable, "-m", "unittest", "discover", "-s", "tests")
+            for suite in ("http_test", "safety", "regressions", "transport", "robustness", "extensions"):
+                run(sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", suite + ".py")
+            if args.sdk:
+                run(sys.executable, "tests/sdk.py")
+            print(mode, "passed", flush=True)
+
+
+if __name__ == "__main__":
+    main()
