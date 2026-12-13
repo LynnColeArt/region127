@@ -113,7 +113,10 @@ fn putRule(db: *Store, a: A, v: V, bus: S, k: S) !Response {
     if (schedule.len == 0 and filter.len == 0) return fault(a, "InvalidParameterException", "At least one of EventPattern or ScheduleExpression must be specified.");
     if (schedule.len > 0 and !validSchedule(schedule)) return fault(a, "InvalidParameterException", "Parameter ScheduleExpression is not valid.");
     if (filter.len > 0) {
-        const doc = c.parse(a, filter) catch return fault(a, "InvalidEventPatternException", "Event pattern is not valid JSON.");
+        const doc = c.parse(a, filter) catch |err| {
+            if (err == error.OutOfMemory) return err;
+            return fault(a, "InvalidEventPatternException", "Event pattern is not valid. Reason: Pattern must be valid JSON.");
+        };
         if (try pattern.ruleIssue(a, doc)) |reason| return fault(a, "InvalidEventPatternException", try fmt(a, "Event pattern is not valid. Reason: {s}", .{reason}));
     }
     if (text(v, "Description").len > 512) return fault(a, "InvalidParameterException", "Parameter Description is not valid.");

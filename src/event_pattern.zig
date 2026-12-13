@@ -95,7 +95,8 @@ fn validDetail(v: V) bool {
 }
 /// PutRule applies a narrower shape check than TestEventPattern in Flocigo.
 pub fn ruleIssue(a: c.A, root: V) !?S {
-    if (root != .object) return "Pattern must be a JSON object.";
+    if (root == .null) return "Pattern must be a JSON object.";
+    if (root != .object) return "Pattern must be valid JSON.";
     var it = root.object.iterator();
     while (it.next()) |entry| {
         const name = entry.key_ptr.*;
@@ -187,7 +188,7 @@ fn testOperator(op: Op, spec: V, event: ?V) bool {
                 .prefix => c.starts(val.string, spec.string),
                 .suffix => std.mem.endsWith(u8, val.string, spec.string),
                 .wildcard => wildcard(spec.string, val.string),
-                .equalIgnoreCase => std.ascii.eqlIgnoreCase(spec.string, val.string),
+                .equalIgnoreCase => @import("fold.zig").equal(spec.string, val.string),
                 else => unreachable,
             };
         },

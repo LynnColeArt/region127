@@ -84,6 +84,19 @@ class Events(Case):
         for pattern in ("[]", "not-json", '{"unknown":[]}', '{"detail":{"n":{"numeric":["<"]}}}'):
             self.fault("TestEventPattern", "InvalidEventPatternException", EventPattern=pattern, Event="{}")
 
+    def test_unicode_case_folding_and_rule_document_errors(self):
+        for pattern, source, expected in [
+            ("Äpfel", "äPFEL", True), ("Kelvin", "kelvin", True), ("σ", "ς", True),
+            ("Straße", "STRAẞE", True), ("Straße", "STRASSE", False),
+            ("é", "e\u0301", False), ("𐐀", "𐐨", True), ("café", "cafe", False),
+        ]:
+            self.assertEqual(self.call("TestEventPattern",
+                                       EventPattern=json.dumps({"source": [{"equalIgnoreCase": pattern}]}),
+                                       Event=json.dumps({"source": source})), {"Event": expected})
+        for value in ("[]", "1", "null", "[invalid"):
+            self.fault("PutRule", "InvalidEventPatternException", Name="bad", EventPattern=value)
+        self.assertFalse(self.call("ListRules")["Rules"])
+
     def test_targets(self):
         self.call("PutRule", Name="changes", EventPattern='{"source":["app"]}')
         targets = [dict(Id=str(i), Arn="arn:aws:sqs:us-east-1:000000000000:q") for i in range(6)]
