@@ -2,14 +2,17 @@
 from contextlib import redirect_stdout
 import csv
 import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
 from xml.etree import ElementTree as ET
 
 import chart
+import explorer
 import run
 import summary
+import targets
 
 
 def fixture(native):
@@ -26,14 +29,14 @@ def fixture(native):
 
 
 class Matrix(unittest.TestCase):
-    def check(self, rows):
+    def check(self, rows, *, required=None):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "results.csv"
             with path.open("w") as handle:
                 output = csv.DictWriter(handle, fieldnames=rows[0].keys())
                 output.writeheader()
                 output.writerows(rows)
-            return summary.read(path, 2)
+            return summary.read(path, 2, required=required)
 
     def test_rotation(self):
         names = list(summary.SERVERS)
@@ -73,9 +76,51 @@ class Matrix(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(SystemExit):
                 self.check([{**rows[0], key: value}, *rows[1:]])
 
+    def test_explorer_preserves_series_and_builds(self):
+        for native in (False, True):
+            rows = list(fixture(native))
+            for idx, row in enumerate(rows):
+                row["p50_us"] = 10 + idx / 1000
+            rows = self.check(rows[::-1])  # Build and trial order must be recovered from the fields.
+            page = explorer.render(rows)
+            encoded = page.split('<script type="application/json" id="samples">')[1].split("</script>")[0]
+            parsed = json.loads(encoded)
+            self.assertEqual(parsed["rounds"], 2)
+            self.assertEqual(parsed["total"], len(rows) * 8)
+            self.assertEqual(list(parsed["builds"]), list(summary.servers(rows)))
+            self.assertEqual(len(parsed["workloads"]), len(summary.CASES) // 2)
+            for name, build in parsed["builds"].items():
+                self.assertEqual(build["process"]["host_busy_pct"], [65, 65])
+                self.assertEqual(build["bytes"], 123)
+                for i, (op, n) in enumerate(summary.CASES):
+                    samples = build["series"][i]
+                    if op == summary.VECTORS and name not in ("zig", "go"):
+                        self.assertIsNone(samples)
+                        continue
+                    values = [r for r in rows if (r["server"], r["op"], r["clients"]) == (name, op, n)]
+                    self.assertEqual(samples, [[float(r[f]) for f in explorer.MEASURES] for r in reversed(values)])
+
     def test_cpu_uses_the_interval(self):
         self.assertEqual(run.cpu_percent((3, 10), (10, 20)), "70.00")
         self.assertEqual(run.cpu_percent(None, (10, 20)), "")
+
+    def test_target_series_checks_both_architectures_and_vector_cases(self):
+        rows = []
+        for r in fixture(False):
+            if r["server"] in ("zig", "go"):
+                for name in targets.BUILDS:
+                    if name.startswith(r["server"] + "-"):
+                        rows.append(dict(r, server=name))
+        with self.assertRaises(SystemExit):
+            self.check(rows)
+        with self.assertRaises(SystemExit):
+            self.check(rows[:-1], required=targets.BUILDS)
+        measurements = self.check(rows, required=targets.BUILDS)
+        self.assertEqual(len(measurements), len(targets.BUILDS) * 2 * len(summary.CASES))
+        with redirect_stdout(io.StringIO()) as output:
+            targets.report(measurements, 2)
+        self.assertIn("Zig v2 / Go v2 | 26/26 | 26/26 | 52/52", output.getvalue())
+        self.assertIn("Go v2 / Go v1 | 0/26 | 0/26 | 0/52", output.getvalue())
 
 
 if __name__ == "__main__":

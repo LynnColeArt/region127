@@ -21,15 +21,15 @@ def servers(rows):
     return (*SERVERS, "native") if any(r["server"] == "native" for r in rows) else SERVERS
 
 
-def read(path, rounds=None):
+def read(path, rounds=None, *, required=None):
     with path.open() as file:
         rows = list(csv.DictReader(file))
-    names = servers(rows)
+    names = required or servers(rows)
     if rounds is None:
         rounds = 8 if "native" in names else 6
     expected = {(str(i), name, op, n)
                 for i in range(1, rounds + 1) for name in names for op, n in CASES
-                if op != VECTORS or name in ("zig", "go")}
+                if op != VECTORS or name not in ("java", "native")}
     actual = {(r["round"], r["server"], r["op"], r["clients"]) for r in rows}
     if not expected or actual != expected or len(rows) != len(expected) or len({r["operations"] for r in rows}) != 1:
         raise SystemExit("Incomplete, duplicated or inconsistent measurements")

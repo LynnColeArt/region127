@@ -11,6 +11,9 @@ import sys
 import tempfile
 import time
 
+HEADER = ("round server bytes op clients operations requests ops_s p50_us p95_us p99_us "
+          "startup_ms initial_rss_kib final_rss_kib peak_rss_kib host_busy_pct").split()
+
 
 def memory(pid):
     """Linux resident memory and lifetime resident high-water mark, in KiB."""
@@ -86,10 +89,14 @@ def run(args, name, trial, size, out):
     java_options = ["-Dquarkus.http.host=127.0.0.1", f"-Dfloci.port={port}",
                     f"-Dfloci.base-url=http://{addr}", "-Dfloci.storage.mode=memory",
                     "-Dquarkus.log.level=WARN"]
-    cmd = {"zig": [args.zig, "-addr", addr], "go": [args.go, "-addr", addr],
-           "java": ["java", *java_options, "-jar", args.java / "quarkus-run.jar"],
-           "native": [args.native, *java_options]}[name]
-    wire = "java" if name == "native" else name
+    # The instruction-set study labels Zig and Go binaries with their target.
+    wire = "java" if name == "native" else name.split("-")[0]
+    if name == "java":
+        cmd = ["java", *java_options, "-jar", args.java / "quarkus-run.jar"]
+    elif name == "native":
+        cmd = [args.native, *java_options]
+    else:
+        cmd = [getattr(args, name.replace("-", "_")), "-addr", addr]
     with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryFile() as log:
         print(f"Starting round {trial} on {name}", file=sys.stderr, flush=True)
         start = time.monotonic()
@@ -148,8 +155,7 @@ def main():
     if args.native:
         sizes["native"] = args.native.stat().st_size
     out = csv.writer(sys.stdout, lineterminator="\n")
-    out.writerow("round server bytes op clients operations requests ops_s p50_us p95_us p99_us "
-                 "startup_ms initial_rss_kib final_rss_kib peak_rss_kib host_busy_pct".split())
+    out.writerow(HEADER)
     order = list(sizes)
     for i in range(args.rounds):
         for name in server_order(order, i):
