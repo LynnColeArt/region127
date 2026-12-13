@@ -1,14 +1,17 @@
 """Fast, deterministic tests for the benchmark harness, separate from measurements."""
-from contextlib import redirect_stdout
+from argparse import Namespace
+from contextlib import redirect_stderr, redirect_stdout
 import csv
 import io
 import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
 import chart
+import checkpoint
 import explorer
 import run
 import summary
@@ -104,13 +107,18 @@ class Matrix(unittest.TestCase):
         self.assertEqual(run.cpu_percent((3, 10), (10, 20)), "70.00")
         self.assertEqual(run.cpu_percent(None, (10, 20)), "")
 
-    def test_target_series_checks_both_architectures_and_vector_cases(self):
+    @staticmethod
+    def target_rows():
         rows = []
         for r in fixture(False):
             if r["server"] in ("zig", "go"):
                 for name in targets.BUILDS:
                     if name.startswith(r["server"] + "-"):
                         rows.append(dict(r, server=name))
+        return rows
+
+    def test_target_series_checks_both_architectures_and_vector_cases(self):
+        rows = self.target_rows()
         with self.assertRaises(SystemExit):
             self.check(rows)
         with self.assertRaises(SystemExit):
@@ -121,6 +129,66 @@ class Matrix(unittest.TestCase):
             targets.report(measurements, 2)
         self.assertIn("Zig v2 / Go v2 | 26/26 | 26/26 | 52/52", output.getvalue())
         self.assertIn("Go v2 / Go v1 | 0/26 | 0/26 | 0/52", output.getvalue())
+
+    def test_checkpoint_restart_requires_complete_processes_and_same_artifacts(self):
+        for names, data in ((summary.SERVERS + ("native",), list(fixture(True))),
+                            (targets.BUILDS, self.target_rows())):
+            with self.subTest(names=names), tempfile.TemporaryDirectory() as tmp, \
+                    patch("checkpoint.subprocess.check_output", return_value="test JVM"):
+                root = Path(tmp)
+                args = Namespace(count=8, rounds=2)
+                for name in (*names, "driver"):
+                    binary = root / name
+                    setattr(args, name.replace("-", "_"), binary)
+                    if name == "java":
+                        binary.mkdir()
+                        binary = binary / "quarkus-run.jar"
+                    binary.write_bytes(b"x"*123)
+                sizes = dict.fromkeys(names, 123)
+                schedule = [(i+1, name) for i in range(2) for name in run.server_order(names, i)]
+                measured = []
+
+                def fake_run(config, name, trial, size, out):
+                    self.assertEqual(config.count, 8)
+                    self.assertEqual(size, 123)
+                    if len(measured) == 2 and not retry:
+                        out.writerow(["interrupted"])
+                        raise KeyboardInterrupt
+                    for row in data:
+                        if row["round"] == trial and row["server"] == name:
+                            out.writerow([row[k] for k in run.HEADER])
+                    measured.append((trial, name))
+
+                failed = io.StringIO()
+                retry = False
+                with patch.object(run, "run", side_effect=fake_run), redirect_stderr(io.StringIO()):
+                    with self.assertRaises(KeyboardInterrupt):
+                        checkpoint.create(root, args, sizes, csv.writer(failed))
+                    self.assertEqual(failed.getvalue(), "")
+                    self.assertEqual(measured, schedule[:2])
+                    folder = root / "checkpoints"
+                    first, _ = sorted(folder.glob("*.csv"))
+                    saved = first.read_bytes()
+                    first.write_bytes(saved.splitlines(keepends=True)[0])
+                    with self.assertRaises(SystemExit):
+                        checkpoint.resume(root, csv.writer(failed))
+                    first.write_bytes(saved)
+                    self.assertEqual(measured, schedule[:2])
+                    retry = True
+                    outputs = []
+                    for _ in range(2):
+                        result = io.StringIO()
+                        checkpoint.resume(root, csv.writer(result))
+                        outputs.append(result.getvalue())
+                        self.assertEqual(measured, schedule)
+                    self.assertEqual(outputs[0], outputs[1])
+                    actual = list(csv.DictReader(io.StringIO(outputs[0])))
+                    self.assertEqual(len(actual), len(data))
+                    self.assertTrue(summary.validate(actual, schedule))
+                    args.driver.write_bytes(b"y"*123)
+                    with self.assertRaisesRegex(SystemExit, "changed"):
+                        checkpoint.resume(root, csv.writer(failed))
+                    self.assertEqual(failed.getvalue(), "")
 
 
 if __name__ == "__main__":

@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 from statistics import median
 
-from run import HEADER, run, server_order
+from run import collect
 from summary import CASES, read
 
 BUILDS = ("zig-host", "go-v1", "zig-v2", "go-v2")
@@ -24,12 +24,7 @@ def measure(args):
         setattr(args, name.replace("-", "_"), path)
         sizes[name] = path.stat().st_size
     with args.csv.open("x") as handle:
-        out = csv.writer(handle, lineterminator="\n")
-        out.writerow(HEADER)
-        for trial in range(args.rounds):
-            for name in server_order(BUILDS, trial):
-                run(args, name, trial + 1, sizes[name], out)
-                handle.flush()
+        collect(args, sizes, csv.writer(handle, lineterminator="\n"))
 
 
 def report(rows, rounds):

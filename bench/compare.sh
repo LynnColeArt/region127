@@ -2,8 +2,14 @@
 # Rebuild all three committed sources without changing any checkout.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-work=$(mktemp -d)
-trap 'rm -rf -- "$work"' EXIT
+if [[ -n "${BENCH_STATE:-}" ]]; then
+    mkdir -m 700 -- "$BENCH_STATE"
+    work=$(realpath -- "$BENCH_STATE")
+    export BENCH_STATE="$work"
+else
+    work=$(mktemp -d)
+    trap 'rm -rf -- "$work"' EXIT
+fi
 archive_repo() {
     local name=$1 repo=$2 revision
     revision=$(git -C "$repo" rev-parse HEAD)

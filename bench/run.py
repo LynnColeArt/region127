@@ -155,6 +155,13 @@ def main():
     if args.native:
         sizes["native"] = args.native.stat().st_size
     out = csv.writer(sys.stdout, lineterminator="\n")
+    collect(args, sizes, out)
+
+
+def collect(args, sizes, out):
+    if work := os.environ.get("BENCH_STATE"):
+        from checkpoint import create
+        return create(Path(work), args, sizes, out)
     out.writerow(HEADER)
     order = list(sizes)
     for i in range(args.rounds):

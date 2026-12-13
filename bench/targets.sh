@@ -6,8 +6,14 @@ if [[ $(uname -m) != x86_64 ]]; then
     echo 'The instruction-set comparison requires an x86-64-v2 capable host.' >&2
     exit 2
 fi
-work=$(mktemp -d)
-trap 'rm -rf -- "$work"' EXIT
+if [[ -n "${BENCH_STATE:-}" ]]; then
+    mkdir -m 700 -- "$BENCH_STATE"
+    work=$(realpath -- "$BENCH_STATE")
+    export BENCH_STATE="$work"
+else
+    work=$(mktemp -d)
+    trap 'rm -rf -- "$work"' EXIT
+fi
 for name in zig go; do
     source_dir=.
     if [[ $name == go ]]; then source_dir=${FLOCIGO:-../flocigo}; fi

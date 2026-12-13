@@ -27,8 +27,12 @@ def read(path, rounds=None, *, required=None):
     names = required or servers(rows)
     if rounds is None:
         rounds = 8 if "native" in names else 6
+    return validate(rows, [(i, name) for i in range(1, rounds + 1) for name in names])
+
+
+def validate(rows, schedule):
     expected = {(str(i), name, op, n)
-                for i in range(1, rounds + 1) for name in names for op, n in CASES
+                for i, name in schedule for op, n in CASES
                 if op != VECTORS or name not in ("java", "native")}
     actual = {(r["round"], r["server"], r["op"], r["clients"]) for r in rows}
     if not expected or actual != expected or len(rows) != len(expected) or len({r["operations"] for r in rows}) != 1:
