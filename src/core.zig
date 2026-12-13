@@ -62,7 +62,6 @@ pub const Store = struct {
     // Map keys and values own their allocations. Only access them under mutex.
     // Responses must copy retained bytes into the request arena before unlocking.
     mutex: Io.Mutex = .init,
-    slots: Io.Semaphore = .{ .permits = 64 },
     queue_epoch: std.atomic.Value(u32) = .init(0),
     port: u16 = 9000,
     credentials: ?@import("signing.zig").Credentials = null,

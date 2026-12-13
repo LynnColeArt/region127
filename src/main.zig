@@ -1,13 +1,14 @@
 const std = @import("std");
 const c = @import("core.zig");
 const api = @import("root.zig");
+const body = @import("http_body.zig");
+const Pool = @import("connections.zig");
 const route = @import("router.zig").route;
 const signing = @import("signing.zig");
 const Io = c.Io;
 const A = c.A;
 const S = c.S;
 const heap = c.heap;
-const fmt = c.fmt;
 const Store = c.Store;
 const eq = c.eq;
 const starts = c.starts;
@@ -27,7 +28,7 @@ const Request = c.Request;
 fn receive(server: *std.http.Server, a: A) !std.http.Server.Request {
     const raw = try server.reader.receiveHead();
     const Head = std.http.Server.Request.Head;
-    const head = Head.parse(raw) catch |err| switch (err) {
+    var head = Head.parse(raw) catch |err| switch (err) {
         error.HttpTransferEncodingUnsupported => blk: {
             const copy = try a.dupe(u8, raw);
             var lines = std.mem.splitSequence(u8, raw, "\r\n");
@@ -42,13 +43,21 @@ fn receive(server: *std.http.Server, a: A) !std.http.Server.Request {
         else => return err,
     };
     if (head.content_length != null and head.transfer_encoding != .none) return error.HttpHeadersInvalid;
+    // An unframed request has no body. Make that explicit before
+    // std.http.Server discards a body on a keep-alive connection.
+    if (head.content_length == null and head.transfer_encoding == .none and head.method.requestHasBody()) head.content_length = 0;
     return .{ .server = server, .head = head, .head_buffer = raw };
 }
 
-fn serve(io: Io, db: *Store, stream: Io.net.Stream) !void {
-    defer stream.close(io);
+fn reject(req: *std.http.Server.Request, status: std.http.Status) !void {
+    req.head.expect = null;
+    try req.respond("", .{ .status = status, .keep_alive = false });
+}
+
+fn serve(io: Io, db: *Store, stream: Io.net.Stream, entry: *Pool.Entry, timeout_ms: i64) !void {
     var input: [16384]u8 = undefined;
     var output: [8192]u8 = undefined;
+    var buf: [4096]u8 = undefined;
     var rd = stream.reader(io, &input);
     var wr = stream.writer(io, &output);
     var server = std.http.Server.init(&rd.interface, &wr.interface);
@@ -57,6 +66,7 @@ fn serve(io: Io, db: *Store, stream: Io.net.Stream) !void {
     const a = arena.allocator();
     while (true) {
         defer _ = arena.reset(.{ .retain_with_limit = 65536 });
+        entry.arm(io, timeout_ms);
         var req = receive(&server, a) catch |err| switch (err) {
             error.HttpConnectionClosing, error.ReadFailed, error.OutOfMemory => return err,
             else => {
@@ -67,22 +77,57 @@ fn serve(io: Io, db: *Store, stream: Io.net.Stream) !void {
         };
         var url = std.mem.splitScalar(u8, req.head.target, '?');
         const raw = url.first();
-        if (!starts(raw, "/")) return error.Invalid;
+        for (req.head.target) |ch| if (ch <= 32 or ch == 127) return reject(&req, .bad_request);
+        if (!starts(raw, "/")) return reject(&req, .bad_request);
+        if (req.head.expect) |expect| {
+            if (!eq(expect, "100-continue")) return reject(&req, .expectation_failed);
+        }
         var r = Request{ .method = req.head.method, .path = try decode(a, raw[1..], false), .raw_path = if (db.credentials != null) try a.dupe(u8, raw) else null, .query = try a.dupe(u8, url.rest()) };
-        var it = req.iterateHeaders();
-        while (it.next()) |h| {
+        if (!std.unicode.utf8ValidateSlice(r.path)) return reject(&req, .bad_request);
+        var it = std.mem.splitSequence(u8, req.head_buffer, "\r\n");
+        _ = it.first();
+        var host = false;
+        while (it.next()) |line| {
+            if (line.len == 0) break;
+            const h = body.header(line) catch return reject(&req, .bad_request);
+            if (std.ascii.eqlIgnoreCase(h.name, "transfer-encoding") and !eq(h.value, "chunked")) return reject(&req, .bad_request);
+            if (std.ascii.eqlIgnoreCase(h.name, "host")) {
+                if (host or h.value.len == 0) return reject(&req, .bad_request);
+                host = true;
+            }
+            if (std.ascii.eqlIgnoreCase(h.name, "content-length")) {
+                for (h.value) |b| if (!std.ascii.isDigit(b)) return reject(&req, .bad_request);
+            }
             try r.headers.append(a, .{ .name = try a.dupe(u8, h.name), .value = try a.dupe(u8, h.value) });
         }
-        var buf: [4096]u8 = undefined;
-        if ((req.head.content_length orelse 0) > 0 or req.head.transfer_encoding == .chunked) {
-            if (!req.head.method.requestHasBody() or (req.head.content_length orelse 0) > 16 * 1024 * 1024) {
-                req.head.expect = null;
-                try req.respond("", .{ .status = @enumFromInt(413), .keep_alive = false });
-                return;
+        if (!host and req.head.version == .@"HTTP/1.1") return reject(&req, .bad_request);
+        const length = req.head.content_length orelse 0;
+        if (length > body.max_body) return reject(&req, .payload_too_large);
+        if (length > 0 or req.head.transfer_encoding == .chunked) {
+            if (!req.head.method.requestHasBody()) return reject(&req, .bad_request);
+            if (req.head.transfer_encoding == .chunked) {
+                if (req.head.expect != null) {
+                    try req.writeExpectContinue();
+                    try wr.interface.flush();
+                }
+                // All head slices needed by the router have already been copied.
+                r.body = body.readChunked(&rd.interface, a) catch |err| switch (err) {
+                    error.TooLarge => return reject(&req, .payload_too_large),
+                    error.OutOfMemory => return err,
+                    else => return reject(&req, .bad_request),
+                };
+                // We consumed the final CRLF and any trailers. Pipelined bytes
+                // remain in rd, exactly as for a completed fixed-length body.
+                server.reader.state = .ready;
+            } else {
+                const reader = try req.readerExpectContinue(&buf);
+                r.body = reader.readAlloc(a, @intCast(length)) catch |err| switch (err) {
+                    error.OutOfMemory => return err,
+                    else => return reject(&req, .bad_request),
+                };
             }
-            const reader = try req.readerExpectContinue(&buf);
-            r.body = try reader.allocRemaining(a, .limited(16 * 1024 * 1024));
         }
+        entry.disarm();
         var res = route(r, db, a, io) catch |err| switch (err) {
             error.OutOfMemory => return err,
             error.StoreFull => try failure(a, .service_unavailable, "StoreFull"),
@@ -91,18 +136,20 @@ fn serve(io: Io, db: *Store, stream: Io.net.Stream) !void {
         if (res.mime.len > 0) try res.add(a, "content-type", res.mime);
         if (res.etag) |tag| try res.add(a, "etag", tag);
         if (res.range) |range| try res.add(a, "content-range", range);
+        entry.arm(io, timeout_ms);
         try req.respond(res.body, .{ .status = res.status, .extra_headers = res.headers.items });
         if (!req.head.keep_alive) return;
     }
 }
-fn client(io: Io, db: *Store, stream: Io.net.Stream) Io.Cancelable!void {
-    defer db.slots.post(io);
-    serve(io, db, stream) catch return;
+fn client(io: Io, db: *Store, stream: Io.net.Stream, pool: *Pool, entry: *Pool.Entry) Io.Cancelable!void {
+    defer pool.release(io, entry);
+    serve(io, db, stream, entry, pool.timeout_ms) catch return;
 }
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var port: u16 = 9000;
+    var pool = Pool{};
     var data_dir: ?S = null;
     var runtime_dir: ?S = null;
     var credentials: ?signing.Credentials = null;
@@ -127,6 +174,9 @@ pub fn main(init: std.process.Init) !void {
         const value = args[i + 1];
         if (eq(args[i], "-addr") and starts(value, "127.0.0.1:")) {
             port = try std.fmt.parseInt(u16, value[10..], 10);
+        } else if (eq(args[i], "-io-timeout-ms")) {
+            pool.timeout_ms = try std.fmt.parseInt(i64, value, 10);
+            if (pool.timeout_ms < 100 or pool.timeout_ms > 300000) return error.InvalidTimeout;
         } else if (eq(args[i], "-data-dir") and value.len > 0) {
             data_dir = value;
         } else return error.InvalidArgument;
@@ -141,14 +191,12 @@ pub fn main(init: std.process.Init) !void {
     if (runtime_dir != null) std.log.warn("Local Lambda runtimes enabled. Uploaded programs run with your user privileges.", .{});
     var group: Io.Group = .init;
     defer group.cancel(io);
+    try group.concurrent(io, Pool.monitor, .{ &pool, io });
     std.debug.print("flocizig listening on 127.0.0.1:{d}\n", .{port});
     while (true) {
         const stream = try server.accept(io);
-        db.slots.waitUncancelable(io);
-        group.concurrent(io, client, .{ io, db, stream }) catch {
-            db.slots.post(io);
-            stream.close(io);
-        };
+        const entry = pool.acquire(io, stream);
+        group.concurrent(io, client, .{ io, db, stream, &pool, entry }) catch pool.release(io, entry);
     }
 }
 
@@ -164,7 +212,7 @@ test "prefix removal does not invalidate sibling keys" {
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    for (0..100) |i| try db.save(try fmt(a, "a/{d}", .{i}), "item");
+    for (0..100) |i| try db.save(try c.fmt(a, "a/{d}", .{i}), "item");
     try db.save("ab/1", "kept");
     try removePrefix(&db, a, "a/");
     try std.testing.expectEqual(@as(usize, 1), db.map.count());
