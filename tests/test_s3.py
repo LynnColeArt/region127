@@ -141,6 +141,20 @@ class S3(Case):
         self.assertEqual(self.request("GET", path, headers={"Range": "bytes=0-2,8-10"})[1], data)
         self.error("GET", path, "InvalidRange", 416, headers={"Range": "bytes=11-"})
 
+    def test_empty_overrides_range_bounds_and_copy_source(self):
+        source, dst = "/samples/one", "/samples/two"
+        self.request("PUT", source, b"hello", {"Cache-Control": "max-age=50", "X-Amz-Tagging": "note=keep"})
+        response, data = self.request("GET", source + "?response-cache-control=")
+        self.assertEqual(response.getheader("Cache-Control"), "max-age=50")
+        self.assertEqual(data, b"hello")
+        for spec in ("bytes=1-9999999999999999999", "bytes=1_0-", "bytes=-1_0"):
+            self.assertEqual(self.request("GET", source, headers={"Range": spec})[1], b"hello")
+        for path in ("bucket-only", "samples/", "//samples/one"):
+            self.error("PUT", dst, "InvalidArgument", headers={"X-Amz-Copy-Source": path})
+        self.error("GET", dst, "NoSuchKey", 404)
+        self.request("PUT", dst, headers={"X-Amz-Copy-Source": source, "X-Amz-Tagging-Directive": "REPLACE"})
+        self.assertEqual(self.doc("GET", dst + "?tagging").findtext(".//Value"), "keep")
+
     def test_acl_copy_and_tags(self):
         src = "/samples/a%20b"
         dst = "/samples/copy"
@@ -198,6 +212,10 @@ class S3(Case):
         part, _ = self.request("PUT", path + "&partNumber=1", b"abc")
         etag1 = part.getheader("etag")
         copy_headers = {"X-Amz-Copy-Source": "/samples/source", "x-amz-copy-source-range": "bytes=1-4"}
+        for spec in ("bytes=11-", "p=1-3", "bytes=1-3,4-5"):
+            self.error("PUT", path + "&partNumber=2", "InvalidRange",
+                       headers={**copy_headers, "x-amz-copy-source-range": spec})
+        self.assertEqual([x.findtext("PartNumber") for x in self.doc("GET", path).findall("Part")], ["1"])
         cp = self.doc("PUT", path + "&partNumber=2", headers=copy_headers)
         self.assertEqual(cp.tag, "CopyPartResult")
         etag2 = cp.findtext("ETag")
@@ -234,6 +252,9 @@ class S3(Case):
         self.assertEqual(h.getheader("x-amz-mp-parts-count"), "2")
         self.assertEqual(h.getheader("content-range"), "bytes 3-6/7")
         self.error("GET", "/samples/file?partNumber=3", "InvalidPartNumber", 416)
+        self.assertEqual(self.request("GET", "/samples/file?partNumber=")[1], b"abc1234")
+        self.request("PUT", "/samples/flat", headers={"X-Amz-Copy-Source": "/samples/file"})
+        self.assertEqual(self.request("GET", "/samples/flat?partNumber=1")[1], b"abc1234")
 
     def test_upload_pagination_and_abort(self):
         empty = self.doc("GET", "/samples?uploads")

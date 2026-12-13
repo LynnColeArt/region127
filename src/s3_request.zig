@@ -32,8 +32,15 @@ pub fn has(self: Context, name: S) bool {
 pub fn count(self: Context, name: S, default: usize) !usize {
     const bytes = try self.param(name);
     if (bytes.len == 0) return default;
-    for (bytes) |b| if (!std.ascii.isDigit(b)) return error.InvalidArgument;
-    return std.fmt.parseInt(usize, bytes, 10) catch error.InvalidArgument;
+    return decimal(bytes) orelse error.InvalidArgument;
+}
+
+// Match Go's signed 64-bit decimal input, including a leading plus sign.
+// Zig's parseInt also accepts digit separators, which HTTP does not.
+fn decimal(raw: S) ?usize {
+    if (std.mem.findScalar(u8, raw, '_') != null) return null;
+    const n = std.fmt.parseInt(i64, raw, 10) catch return null;
+    return std.math.cast(usize, n);
 }
 pub fn store(self: Context, id: S, bytes: S, mime: S) !void {
     try self.db.put(id, bytes, mime);
@@ -135,7 +142,8 @@ pub const Metadata = struct {
     pub fn apply(self: Metadata, ctx: Context, res: *c.Response) !void {
         if (!eq(self.storage, "STANDARD")) try res.add(ctx.a, "x-amz-storage-class", self.storage);
         for (self.headers) |h| {
-            if (overridable(h.name) and ctx.has(try c.fmt(ctx.a, "response-{s}", .{h.name}))) continue;
+            if (ctx.r.query.len != 0 and overridable(h.name) and
+                (try ctx.param(try c.fmt(ctx.a, "response-{s}", .{h.name}))).len != 0) continue;
             try res.add(ctx.a, h.name, h.value);
         }
         if (ctx.r.query.len == 0) return;
@@ -154,9 +162,10 @@ pub const Metadata = struct {
 pub const Source = struct { id: S, entry: c.Entry };
 pub fn source(self: Context) !Source {
     var split = std.mem.splitScalar(u8, self.r.header("x-amz-copy-source"), '?');
-    const path = std.mem.trimStart(u8, try c.decode(self.a, split.first(), false), "/");
-    const slash = std.mem.findScalar(u8, path, '/') orelse return error.InvalidArgument;
-    if (slash == 0 or slash + 1 == path.len) return error.InvalidArgument;
+    const decoded = try c.decode(self.a, split.first(), false);
+    const path = if (c.starts(decoded, "/")) decoded[1..] else decoded;
+    const slash = std.mem.findScalar(u8, path, '/') orelse return error.InvalidCopySource;
+    if (slash == 0 or slash + 1 == path.len) return error.InvalidCopySource;
     if (self.db.get(try c.join(self.a, &.{ "bucket", path[0..slash] })) == null) return error.NoSuchBucket;
     const id = try c.join(self.a, &.{ "s3", path });
     return .{ .id = id, .entry = self.db.map.get(id) orelse return error.NoSuchKey };
@@ -171,13 +180,13 @@ pub fn range(spec: S, size: usize) !?Span {
     const last = std.mem.trim(u8, parts.next() orelse return null, " \t");
     if (parts.next() != null) return null;
     if (first.len == 0) {
-        const n = std.fmt.parseInt(usize, last, 10) catch return null;
+        const n = decimal(last) orelse return null;
         if (n == 0 or size == 0) return error.InvalidRange;
         return .{ .start = size -| n, .end = size };
     }
-    const start = std.fmt.parseInt(usize, first, 10) catch return null;
+    const start = decimal(first) orelse return null;
     const end = if (last.len == 0) size else blk: {
-        const inclusive = std.fmt.parseInt(usize, last, 10) catch return null;
+        const inclusive = decimal(last) orelse return null;
         if (inclusive < start) return null;
         break :blk @min(inclusive +| 1, size);
     };

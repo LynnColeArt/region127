@@ -129,7 +129,8 @@ fn message(ctx: Context, err: anyerror) !S {
         error.InvalidPartOrder => "The list of parts was not in ascending order. Parts must be ordered by part number.",
         error.InvalidPart => "One or more of the specified parts could not be found. The part may not have been uploaded, or the specified entity tag may not match the part's entity tag.",
         error.InvalidPartNumber => "The requested partnumber is not satisfiable",
-        error.InvalidRange => "The requested range is not satisfiable",
+        error.InvalidRange, error.InvalidCopyRange => "The requested range is not satisfiable",
+        error.InvalidCopySource => "Copy Source must mention the source bucket and key: sourcebucket/sourcekey",
         error.NoSuchCORSConfiguration => "The CORS configuration does not exist",
         error.NoSuchLifecycleConfiguration => "The lifecycle configuration does not exist",
         error.NoSuchWebsiteConfiguration => "The specified bucket does not have a website configuration",
@@ -167,7 +168,11 @@ pub fn failure(ctx: Context, err: anyerror) !c.Response {
         else => .bad_request,
     };
     if (r.method == .HEAD) return .{ .status = status, .mime = "" };
-    const code = if (err == error.InvalidHeader) "InvalidArgument" else @errorName(err);
+    const code = switch (err) {
+        error.InvalidHeader, error.InvalidCopySource => "InvalidArgument",
+        error.InvalidCopyRange => "InvalidRange",
+        else => @errorName(err),
+    };
     return .{ .status = status, .body = try c.fmt(a, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<Error><Code>{s}</Code><Message>{s}</Message><Resource>/{s}</Resource><RequestId>request-id</RequestId></Error>", .{ code, try message(ctx, err), try c.xml(a, r.path) }) };
 }
 pub fn handle(db: *c.Store, a: c.A, io: c.Io, r: c.Request) !c.Response {

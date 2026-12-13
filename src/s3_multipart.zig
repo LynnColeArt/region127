@@ -24,7 +24,7 @@ fn uploadPart(ctx: Context, prefix: S) !c.Response {
         const bytes = source.entry.data;
         const spec = ctx.r.header("x-amz-copy-source-range");
         if (spec.len == 0) break :blk bytes;
-        const span = (Context.range(spec, bytes.len) catch null) orelse return c.failure(ctx.a, .bad_request, "InvalidRange");
+        const span = (Context.range(spec, bytes.len) catch null) orelse return error.InvalidCopyRange;
         break :blk bytes[span.start..span.end];
     } else try ctx.data();
     try ctx.store(part, data, "");

@@ -139,7 +139,15 @@ pub const Form = struct {
             const name = e.value_ptr.*;
             if (name.len == 0) continue;
             const base = key[0 .. key.len - ".Name".len];
-            const kind = self.values.get(try fmt(self.a, "{s}.Value.DataType", .{base})) orelse "String";
+            // Flocigo collects numeric indices, then looks up each with its
+            // canonical spelling. A gap is fine, but 001 and partial names are ignored.
+            if (base.len <= "MessageAttribute.".len) continue;
+            const index = base["MessageAttribute.".len..];
+            const n = std.fmt.parseInt(i64, index, 10) catch continue;
+            var buffer: [20]u8 = undefined;
+            if (!eq(index, try std.fmt.bufPrint(&buffer, "{d}", .{n}))) continue;
+            const data_type = self.get(try fmt(self.a, "{s}.Value.DataType", .{base}));
+            const kind = if (data_type.len == 0) "String" else data_type;
             const binary = eq(kind, "Binary") or c.starts(kind, "Binary.");
             var value = self.get(try fmt(self.a, "{s}.Value.{s}Value", .{ base, if (binary) "Binary" else "String" }));
             if (binary) {

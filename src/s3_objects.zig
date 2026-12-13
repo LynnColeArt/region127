@@ -35,7 +35,7 @@ fn conditions(r: c.Request, entry: c.Entry) !bool {
 
 fn requestedSpan(ctx: Context, meta: Metadata, bytes: S, res: *c.Response) !?Context.Span {
     const a = ctx.a;
-    return if (meta.parts.len > 0 and ctx.has("partNumber")) blk: {
+    return if (meta.parts.len > 0 and (try ctx.param("partNumber")).len != 0) blk: {
         const n = ctx.count("partNumber", 0) catch return error.InvalidPartNumber;
         if (n == 0 or n > meta.parts.len) return error.InvalidPartNumber;
         var pos: usize = 0;
@@ -82,6 +82,8 @@ fn copy(ctx: Context) !c.Response {
     if (!replace and directive.len > 0 and !std.ascii.eqlIgnoreCase(directive, "COPY")) return error.InvalidArgument;
     if (!replace and eq(src.id, ctx.id)) return error.InvalidRequest;
     var meta = try Metadata.load(ctx, src.id);
+    // CopyObject is one write, even when the source was uploaded in parts.
+    meta.parts = &.{};
     if (replace) meta.headers = (try Metadata.read(ctx)).headers;
     const storage = ctx.r.header("x-amz-storage-class");
     if (!doc.validText(storage)) return error.InvalidArgument;
@@ -91,7 +93,7 @@ fn copy(ctx: Context) !c.Response {
     try ctx.db.map.getPtr(ctx.id).?.setTag(tag);
     try meta.save(ctx, ctx.id);
     const key = try c.join(a, &.{ "tags", ctx.id });
-    if (std.ascii.eqlIgnoreCase(ctx.r.header("x-amz-tagging-directive"), "REPLACE")) {
+    if (ctx.r.header("x-amz-tagging").len != 0 and std.ascii.eqlIgnoreCase(ctx.r.header("x-amz-tagging-directive"), "REPLACE")) {
         try tags.header(ctx, ctx.id);
     } else if (ctx.db.get(try c.join(a, &.{ "tags", src.id }))) |raw| {
         try ctx.db.save(key, raw);

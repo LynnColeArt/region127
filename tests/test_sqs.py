@@ -57,6 +57,20 @@ class Queues(Case):
         self.delete(msg.findtext("ReceiptHandle"))
         self.assertEqual(self.receive()[0].findtext("Body"), "1")
 
+    def test_query_attribute_numbers_and_default_type(self):
+        self.create()
+        fields = {"MessageAttribute.Name": "overlap", "MessageAttribute..Name": "empty"}
+        for index in ("missing", "0003", "4.2", "5"):
+            base = f"MessageAttribute.{index}."
+            fields.update({base + "Name": f"attr{index}", base + "Value.DataType": "",
+                           base + "Value.StringValue": "sample"})
+        sent = self.send("test", **fields)
+        message = self.receive(**{"MessageAttributeName.1": "All"})[0]
+        self.assertEqual([a.findtext("Name") for a in message.findall("MessageAttribute")], ["attr5"])
+        self.assertEqual(message.findtext("MessageAttribute/Value/DataType"), "String")
+        self.assertEqual(message.findtext("MessageAttribute/Value/StringValue"), "sample")
+        self.assertEqual(message.findtext("MD5OfMessageAttributes"), sent.findtext(".//MD5OfMessageAttributes"))
+
     def test_message_attributes(self):
         self.create()
         fields = {"MessageAttribute.1.Name": "text", "MessageAttribute.1.Value.DataType": "String.label",
