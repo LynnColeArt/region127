@@ -69,6 +69,7 @@ pub const Store = struct {
     runtime_dir: ?S = null,
     active_runtimes: std.atomic.Value(u32) = .init(0),
     runtime_jobs: Io.Group = .init,
+    runners: std.StringHashMapUnmanaged(@import("lambda_runner.zig").Callback) = .empty,
     map: std.StringHashMap(Entry) = std.StringHashMap(Entry).init(heap),
     id: u64 = 0,
     retained: usize = 0,

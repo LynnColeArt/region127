@@ -13,12 +13,24 @@ const max_payload = 6 * 1024 * 1024;
 const max_log = 1024 * 1024;
 pub const Job = @This();
 
+callback: ?Callback = null,
 root: S,
 config: S,
 code: S,
 event: S,
 request_id: S,
 client_context: S,
+
+/// The callback receives an isolated copy of the input, including ZIP bytes
+/// and JSON configuration. Return static data or allocate it in the job arena.
+pub const Callback = *const fn (a: A, io: Io, invocation: Invocation) anyerror!Result;
+pub const Invocation = struct {
+    config: S,
+    code: S,
+    event: S,
+    request_id: S,
+    client_context: S,
+};
 
 pub const Result = struct {
     body: S = "",
@@ -35,7 +47,7 @@ pub fn tail(bytes: S) S {
 }
 
 pub fn clone(self: Job, a: A) !Job {
-    return .{ .root = self.root, .config = try a.dupe(u8, self.config), .code = try a.dupe(u8, self.code), .event = try a.dupe(u8, self.event), .request_id = try a.dupe(u8, self.request_id), .client_context = try a.dupe(u8, self.client_context) };
+    return .{ .root = self.root, .callback = self.callback, .config = try a.dupe(u8, self.config), .code = try a.dupe(u8, self.code), .event = try a.dupe(u8, self.event), .request_id = try a.dupe(u8, self.request_id), .client_context = try a.dupe(u8, self.client_context) };
 }
 pub fn runAsync(self: Job, io: Io, db: *c.Store, owned: std.heap.ArenaAllocator) Io.Cancelable!void {
     defer _ = db.active_runtimes.fetchSub(1, .monotonic);
@@ -78,6 +90,17 @@ fn environment(self: Job, a: A, cfg: V, timeout: usize, work: S) !std.process.En
 }
 
 pub fn execute(self: Job, a: A, io: Io) !Result {
+    if (self.callback) |callback| {
+        const result = try callback(a, io, .{
+            .config = self.config,
+            .code = self.code,
+            .event = self.event,
+            .request_id = self.request_id,
+            .client_context = self.client_context,
+        });
+        if (result.body.len > max_payload or result.logs.len > max_log) return error.OutputTooLarge;
+        return result;
+    }
     if (@import("builtin").os.tag != .linux) return error.UnsupportedPlatform;
     const cfg = try c.parse(a, self.config);
     const timeout = try c.number(cfg, "Timeout", 1, 900);

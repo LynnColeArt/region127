@@ -148,8 +148,10 @@ fn invoke(db: *Store, a: A, io: Io, r: Request, k: S, name: S) !Response {
         return res;
     }
     var result = Job.Result{ .body = r.body };
-    if (std.ascii.startsWithIgnoreCase(try c.str(config, "Runtime"), "provided")) {
-        const root = db.runtime_dir orelse return failure(a, .forbidden, "AccessDeniedException", "Trusted local runtimes require -allow-local-runtimes");
+    const runtime = try c.str(config, "Runtime");
+    const callback = db.runners.get(runtime);
+    if (callback != null or std.ascii.startsWithIgnoreCase(runtime, "provided")) {
+        const root = if (callback != null) "" else db.runtime_dir orelse return failure(a, .forbidden, "AccessDeniedException", "Trusted local runtimes require -allow-local-runtimes");
         if (db.active_runtimes.fetchAdd(1, .monotonic) >= 8) {
             _ = db.active_runtimes.fetchSub(1, .monotonic);
             return failure(a, .too_many_requests, "TooManyRequestsException", "Too many active local runtimes");
@@ -159,7 +161,7 @@ fn invoke(db: *Store, a: A, io: Io, r: Request, k: S, name: S) !Response {
             _ = db.active_runtimes.fetchSub(1, .monotonic);
         };
         const client = r.header("x-amz-client-context");
-        const input = Job{ .root = root, .config = raw, .code = db.get(try c.join(a, &.{ "code", k })) orelse return missing(a, name), .event = r.body, .request_id = id, .client_context = c.unbase64(a, client) catch client };
+        const input = Job{ .callback = callback, .root = root, .config = raw, .code = db.get(try c.join(a, &.{ "code", k })) orelse return missing(a, name), .event = r.body, .request_id = id, .client_context = c.unbase64(a, client) catch client };
         if (event) {
             var arena = std.heap.ArenaAllocator.init(c.heap);
             errdefer arena.deinit();

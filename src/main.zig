@@ -1,12 +1,13 @@
 const std = @import("std");
 const c = @import("core.zig");
+const api = @import("root.zig");
+const route = @import("router.zig").route;
 const signing = @import("signing.zig");
 const Io = c.Io;
 const A = c.A;
 const S = c.S;
 const heap = c.heap;
 const fmt = c.fmt;
-const Response = c.Response;
 const Store = c.Store;
 const eq = c.eq;
 const starts = c.starts;
@@ -14,118 +15,10 @@ const join = c.join;
 const decode = c.decode;
 const failure = c.failure;
 const parse = c.parse;
-const jerr = c.jerr;
 const removePrefix = c.removePrefix;
 
 const Request = c.Request;
 
-const Service = enum {
-    s3,
-    lambda,
-    sqs,
-    ddb,
-    eventbridge,
-    kinesis,
-    sfn,
-    s3vectors,
-    fn fromRequest(r: Request) Service {
-        // SDK endpoint resolvers can elide the trailing slash on a service
-        // URL. Do not reserve an S3 bucket name on unsigned bucket requests.
-        if (r.method == .POST) {
-            const target = r.header("x-amz-target");
-            inline for (.{
-                .{ "DynamoDB_20120810.", Service.ddb },
-                .{ "AmazonSQS.", Service.sqs },
-                .{ "AWSEvents.", Service.eventbridge },
-                .{ "Kinesis_20131202.", Service.kinesis },
-                .{ "AWSStepFunctions.", Service.sfn },
-                .{ "S3Vectors.", Service.s3vectors },
-            }) |route_info| {
-                if ((r.path.len == 0 or eq(r.path, @tagName(route_info[1]))) and starts(target, route_info[0])) return route_info[1];
-            }
-            if (starts(r.path, "000000000000/") or eq(r.path, "sqs")) return .sqs;
-        }
-        var parts = std.mem.splitScalar(u8, r.path, '/');
-        const first = parts.first();
-        if (parts.next() == null) return .s3;
-        if (eq(first, "2015-03-31")) return .lambda;
-        inline for (.{ Service.sqs, Service.ddb, Service.eventbridge, Service.kinesis, Service.sfn, Service.s3vectors }) |svc| {
-            if (eq(first, @tagName(svc))) return svc;
-        }
-        return .s3;
-    }
-};
-
-fn dispatch(db: *Store, a: A, io: Io, r: Request, svc: Service) !Response {
-    switch (svc) {
-        .lambda => return @import("lambda.zig").handle(db, a, io, r),
-        .sqs => return @import("sqs.zig").handle(db, a, io, r),
-        .s3 => return @import("s3.zig").handle(db, a, io, r),
-        else => {},
-    }
-    const target = r.header("x-amz-target");
-    const op = c.suffix(c.suffix(target, '.'), '#');
-    const body = std.mem.trim(u8, r.body, " \t\r\n");
-    const v = if (body.len == 0) c.object() else try parse(a, body);
-    if (v != .object) return error.Invalid;
-    switch (svc) {
-        .ddb => return @import("dynamodb.zig").handle(db, a, op, v, io),
-        .eventbridge => return @import("events.zig").handle(db, a, op, v, io, r),
-        .kinesis => return @import("kinesis.zig").handle(db, a, op, v, !starts(r.path, "kinesis/")),
-        .sfn => return @import("states.zig").handle(db, a, op, v, io),
-        .s3vectors => return @import("vectors.zig").handle(db, a, if (op.len > 0) op else c.suffix(std.mem.trimEnd(u8, r.path, "/"), '/'), v, io),
-        else => unreachable,
-    }
-}
-
-fn route(r: Request, db: *Store, a: A, io: Io) !Response {
-    const svc = Service.fromRequest(r);
-    if (db.credentials) |creds| {
-        _ = signing.verify(a, r, creds, Io.Timestamp.now(io, .real).toSeconds()) catch |err| {
-            if (err == error.OutOfMemory) return err;
-            const code: S = switch (err) {
-                error.Expired, error.AccessDenied => "AccessDenied",
-                error.InvalidAccessKeyId => "InvalidAccessKeyId",
-                error.PayloadMismatch => "XAmzContentSHA256Mismatch",
-                else => "SignatureDoesNotMatch",
-            };
-            if (svc == .s3 or (svc == .sqs and r.header("x-amz-target").len == 0)) return failure(a, .forbidden, code);
-            var result = try jerr(a, code);
-            result.status = .forbidden;
-            return result;
-        };
-    }
-    try db.mutex.lock(io);
-    defer db.mutex.unlock(io);
-    db.begin(a);
-    var commit = false;
-    defer db.finish(commit);
-    var response = dispatch(db, a, io, r, svc) catch |err| switch (err) {
-        error.OutOfMemory, error.StoreFull, error.Canceled => return err,
-        else => switch (svc) {
-            .s3, .sqs => try failure(a, .bad_request, "InvalidRequest"),
-            .eventbridge => try @import("events.zig").fault(a, "SerializationException", "Failed to parse the request body."),
-            .kinesis => try @import("kinesis.zig").invalid(a, "Malformed JSON request body."),
-            .sfn => try @import("states.zig").invalid(a, "Malformed JSON request body."),
-            .s3vectors => try @import("vectors.zig").invalid(a, "Invalid S3 Vectors request."),
-            .lambda => try jerr(a, "InvalidParameterValueException"),
-            .ddb => try @import("dynamodb.zig").invalid(a, "Invalid request body"),
-        },
-    };
-    if (svc == .ddb) try response.add(a, "x-amzn-RequestId", try c.uuid(a, io));
-    if (svc == .kinesis or svc == .s3vectors) {
-        response.mime = if (svc == .kinesis) c.json11 else "application/json";
-        try response.add(a, "x-amzn-RequestId", try c.uuid(a, io));
-    }
-    if (@intFromEnum(response.status) < 400) {
-        db.flush(io, a) catch |err| {
-            std.log.err("snapshot failed: {s}", .{@errorName(err)});
-            return failure(a, .internal_server_error, "SnapshotFailed");
-        };
-        commit = true;
-    }
-    return response;
-}
 // Content-Encoding describes the stored S3 representation. Zig's HTTP
 // parser treats unknown representations (including aws-chunked) as an
 // unsupported transfer. Reparse a copy with only that field hidden. The
@@ -210,7 +103,7 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
     var port: u16 = 9000;
-    var snapshot: ?S = null;
+    var data_dir: ?S = null;
     var runtime_dir: ?S = null;
     var credentials: ?signing.Credentials = null;
     var i: usize = 1;
@@ -235,28 +128,24 @@ pub fn main(init: std.process.Init) !void {
         if (eq(args[i], "-addr") and starts(value, "127.0.0.1:")) {
             port = try std.fmt.parseInt(u16, value[10..], 10);
         } else if (eq(args[i], "-data-dir") and value.len > 0) {
-            try Io.Dir.cwd().createDirPath(io, value);
-            snapshot = try join(init.arena.allocator(), &.{ value, "flocizig-v1.json" });
+            data_dir = value;
         } else return error.InvalidArgument;
         i += 1;
     }
     const addr = try Io.net.IpAddress.parseIp4("127.0.0.1", port);
     var server = try addr.listen(io, .{ .reuse_address = true });
     defer server.deinit(io);
-    var db = Store{ .port = port, .runtime_dir = runtime_dir, .credentials = credentials };
-    defer db.deinit();
-    defer db.runtime_jobs.cancel(io);
+    var emulator = try api.Emulator.init(io, .{ .port = port, .data_dir = data_dir, .runtime_dir = runtime_dir, .credentials = credentials });
+    defer emulator.deinit();
+    const db = &emulator.store;
     if (runtime_dir != null) std.log.warn("Local Lambda runtimes enabled. Uploaded programs run with your user privileges.", .{});
-    _ = try @import("events.zig").create(&db, init.arena.allocator(), io, "default");
-    db.snapshot = snapshot;
-    try db.restore(io);
     var group: Io.Group = .init;
     defer group.cancel(io);
     std.debug.print("flocizig listening on 127.0.0.1:{d}\n", .{port});
     while (true) {
         const stream = try server.accept(io);
         db.slots.waitUncancelable(io);
-        group.concurrent(io, client, .{ io, &db, stream }) catch {
+        group.concurrent(io, client, .{ io, db, stream }) catch {
             db.slots.post(io);
             stream.close(io);
         };
@@ -309,6 +198,7 @@ test "DynamoDB and EventBridge snapshots restore across store lifetimes" {
 }
 
 test {
+    std.testing.refAllDecls(api);
     std.testing.refAllDecls(@import("s3.zig"));
     _ = @import("dates.zig");
     _ = @import("event_pattern.zig");
