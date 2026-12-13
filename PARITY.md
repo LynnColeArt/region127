@@ -84,6 +84,8 @@ SNS remains a library surface. [Dispatcher](src/delivery.zig) supports direct de
 
 The [embedded error catalog](src/errmap.zig) provides 108 canonical codes. Its family mappings cover 56 S3, 31 DynamoDB and 29 SQS cases, including shared codes. Like the reference library, it is independent of the HTTP services' own renderers. The [Go fixture](tests/fixtures/catalog_test.go) renders every code and two unknown codes for all three families twice, with defaults and with overrides. The Zig test checks all 660 statuses, header sets and exact body bytes separately from the HTTP scenarios. The Zig helper rejects invalid UTF-8, unsafe header values and conflicting extra JSON members.
 
+The [SigV4 comparison](tests/signatures.zig) compiles the public Zig package into an independent test. A [Go fixture](tests/fixtures/sigv4/signatures_test.go) uses the reference signing library to sign and verify 128 local requests. The test compares the payload hash or unsigned marker, complete canonical request and Authorization header byte for byte. It verifies each signature in Zig and requires a changed query to fail verification. Cases cover two regions, four header combinations, Unicode paths, repeated query parameters, multiple methods and both signed and unsigned payloads. This exercise uses disposable fixture credentials without network access.
+
 ## Verification
 
 The [test runner](tests/check.py) combines the following checks for each Zig build. The counts below apply to each build separately. The HTTP response counts above are included in the two comparison groups.
@@ -91,6 +93,7 @@ The [test runner](tests/check.py) combines the following checks for each Zig bui
 | Group | Tests |
 | --- | ---: |
 | Zig unit and ownership checks | 43 |
+| Cross-library signature test with 128 fixtures | 1 |
 | Shared scenarios against Zig and Go | 58 |
 | Paired edge cases, one group per service | 8 |
 | Snapshot conversion | 3 |
@@ -102,7 +105,7 @@ The [test runner](tests/check.py) combines the following checks for each Zig bui
 | Additional DynamoDB and SQS operations | 10 |
 | boto3 | 15 |
 | AWS SDK for Go v2 | 8 |
-| **Total per mode** | **195** |
+| **Total per mode** | **196** |
 
 Unit tests run with Zig's leak-checking allocator, inject allocation failures into store mutations and exercise cross-request data lifetimes. Eight [allocation failure tests](src/allocation_test.zig) fail each allocation in turn during a representative request to each service and check that the original state remains readable afterwards. Integration tests check rollback on snapshot failure, simultaneous transaction readers, overwrites during response transmission, hostile ZIP paths, runtime timeouts, oversized bodies and malformed requests. These checks sample many inputs. They cannot establish equivalence for every request, timing or failure mode.
 

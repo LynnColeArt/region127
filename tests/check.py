@@ -39,6 +39,18 @@ def build_go(repository, work):
     return server
 
 
+def signing_cases(work):
+    # Keep these vectors independent of the Go server, which does not require
+    # a signature on its default routes.
+    shutil.copyfile(ROOT / "tests/fixtures/sigv4/signatures_test.go",
+                    work / "internal/sigv4/flocizig_signatures_test.go")
+    cases = work / "signatures.ndjson"
+    run("go", "test", "-count=1", "-run", "^TestFlocizigSignatures$", "./internal/sigv4",
+        cwd=work, env={**os.environ, "FLOCIZIG_SIGNATURE_CASES": str(cases)})
+    print(f"Collected {len(cases.read_bytes().splitlines())} canonical requests and signatures from Go", flush=True)
+    return cases
+
+
 def go_smoke(server):
     """Rerun the original smoke tests and record a single known Go discrepancy."""
     import http_test
@@ -75,13 +87,14 @@ def main():
     os.environ.pop("RUNTIME_FLAGS", None)
     os.environ.pop("FLOCIZIG_ERROR_CASES", None)
     run("zig", "version")
-    run("zig", "fmt", "--check", "build.zig", "build.zig.zon", "src", "examples")
+    run("zig", "fmt", "--check", "build.zig", "build.zig.zon", "src", "examples", "tests/signatures.zig")
     if args.sdk:
         run(sys.executable, "-c", "import boto3; print('boto3', boto3.__version__)")
     with tempfile.TemporaryDirectory() as tmp:
         go = build_go(args.go.resolve(), Path(tmp)) if args.go else None
         if go:
             go_smoke(go)
+            vectors = signing_cases(Path(tmp))
         for mode in (("Debug", "ReleaseSafe") if args.mode == "both" else (args.mode,)):
             optimize = "-Doptimize=" + mode
             cases = ["-Derror-cases=" + str(Path(tmp) / "error-cases.ndjson")] if go else []
@@ -89,6 +102,10 @@ def main():
             run("zig", "build", "example", optimize)
             run("zig", "build", optimize)
             if go:
+                # Compile a separate consumer so this also tests the public module boundary.
+                run("zig", "test", "-O", mode, "--dep", "flocizig", "-Mroot=tests/signatures.zig",
+                    "-O", mode, "-Mflocizig=src/root.zig",
+                    env={**os.environ, "FLOCIZIG_SIGNATURE_CASES": str(vectors)})
                 run(sys.executable, "tests/parity.py", go, "--zig", DEFAULT)
                 run(sys.executable, "tests/edge_cases.py", go, "--zig", DEFAULT)
                 run("zig", "build", "migration-tool", optimize)
