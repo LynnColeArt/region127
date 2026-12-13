@@ -186,7 +186,7 @@ const Match = struct {
         return if (x.score == y.score) std.mem.lessThan(u8, x.key, y.key) else x.score < y.score;
     }
 };
-fn search(db: *Store, a: A, prefix: S, dim: usize, config: V, v: V) !Response {
+fn search(db: *Store, a: A, prefix: S, dim: usize, config: V, v: V, sdk: bool) !Response {
     const query = try components(a, get(v, "queryVector"), dim);
     const top = try c.optionalNumber(v, "topK", 10, std.math.maxInt(i64));
     const cosine = eq(text(config, "distanceMetric"), "cosine");
@@ -213,6 +213,7 @@ fn search(db: *Store, a: A, prefix: S, dim: usize, config: V, v: V) !Response {
     for (ranked.items[0..len], items, scores) |hit, *item, *score| {
         score.* = hit.score;
         item.* = try projection.read(a, db.get(hit.key).?);
+        if (sdk and c.boolean(v, "returnDistance")) try item.object.put(a, "distance", .{ .float = hit.score });
     }
     return c.toJson(a, .{ .vectors = items, .distances = if (try option(v, "returnDistance", true)) scores else null });
 }
@@ -350,7 +351,7 @@ pub fn handle(db: *Store, a: A, target: S, v: V, io: std.Io) !Response {
             }
             return if (op == .DeleteVectors) c.empty() else json(a, .{ .vectors = items.items });
         },
-        .SearchVectors => return search(db, a, prefix, dim, config, v),
+        .SearchVectors => return search(db, a, prefix, dim, config, v, eq(target, "QueryVectors")),
         else => unreachable,
     }
 }

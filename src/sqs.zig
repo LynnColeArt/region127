@@ -11,126 +11,13 @@ const eq = c.eq;
 const fmt = c.fmt;
 const xml = c.xml;
 const Md5 = std.crypto.hash.Md5;
-const namespace = "http://queue.amazonaws.com/doc/2012-11-05/";
-const Action = enum { CreateQueue, GetQueueUrl, GetQueueAttributes, SendMessage, ReceiveMessage, DeleteMessage };
-const Queue = struct { visibility: i64 = 30, delay: i64 = 0 };
-const Attribute = struct {
-    name: S,
-    kind: S,
-    value: S,
-    fn transport(self: Attribute) S {
-        var parts = std.mem.splitScalar(u8, self.kind, '.');
-        return parts.first();
-    }
-    fn less(_: void, x: Attribute, y: Attribute) bool {
-        return std.mem.lessThan(u8, x.name, y.name);
-    }
-};
-const Message = struct {
-    id: S,
-    body: S,
-    md5: S,
-    attrs: []const Attribute,
-    sent: i64,
-    first: i64 = 0,
-    count: u64 = 0,
-    generation: u64 = 0,
-    receipt: S = "",
-};
-const Form = struct {
-    a: A,
-    values: std.StringHashMapUnmanaged(S) = .empty,
-    fn read(self: *Form, raw: S) !void {
-        var parts = std.mem.splitScalar(u8, raw, '&');
-        while (parts.next()) |part| {
-            if (part.len == 0) continue;
-            var pair = std.mem.splitScalar(u8, part, '=');
-            const name = try c.decode(self.a, pair.first(), true);
-            const value = try c.decode(self.a, pair.rest(), true);
-            if (!std.unicode.utf8ValidateSlice(name) or !std.unicode.utf8ValidateSlice(value)) return error.Invalid;
-            if (self.values.count() >= 8192) return error.Invalid;
-            const entry = try self.values.getOrPut(self.a, name);
-            if (!entry.found_existing) entry.value_ptr.* = value;
-        }
-    }
-    fn get(self: Form, name: S) S {
-        return self.values.get(name) orelse "";
-    }
-    fn integer(self: Form, name: S, default: i64, min: i64, max: i64) i64 {
-        const raw = self.values.get(name) orelse return default;
-        return std.math.clamp(std.fmt.parseInt(i64, raw, 10) catch 0, min, max);
-    }
-    fn configure(self: Form, queue: *Queue) !void {
-        for (1..self.values.count() + 1) |i| {
-            const name = self.get(try fmt(self.a, "Attribute.{d}.Name", .{i}));
-            if (name.len == 0) break;
-            const value = self.get(try fmt(self.a, "Attribute.{d}.Value", .{i}));
-            const n = std.fmt.parseInt(i64, value, 10) catch continue;
-            if (eq(name, "VisibilityTimeout")) queue.visibility = std.math.clamp(n, 0, 43200);
-            if (eq(name, "DelaySeconds")) queue.delay = std.math.clamp(n, 0, 900);
-        }
-    }
-    fn filter(self: Form, prefix: S) !Filter {
-        var set: Filter = .empty;
-        for (1..self.values.count() + 1) |i| {
-            const name = self.get(try fmt(self.a, "{s}.{d}", .{ prefix, i }));
-            if (name.len == 0) break;
-            if (eq(name, "All")) return .empty;
-            try set.put(self.a, name, {});
-        }
-        return set;
-    }
-    fn attributes(self: Form) ![]Attribute {
-        var items: std.StringHashMapUnmanaged(Attribute) = .empty;
-        var it = self.values.iterator();
-        while (it.next()) |e| {
-            const key = e.key_ptr.*;
-            if (!c.starts(key, "MessageAttribute.") or !std.mem.endsWith(u8, key, ".Name")) continue;
-            const name = e.value_ptr.*;
-            if (name.len == 0) continue;
-            const base = key[0 .. key.len - ".Name".len];
-            const kind = self.values.get(try fmt(self.a, "{s}.Value.DataType", .{base})) orelse "String";
-            const binary = eq(kind, "Binary") or c.starts(kind, "Binary.");
-            var value = self.get(try fmt(self.a, "{s}.Value.{s}Value", .{ base, if (binary) "Binary" else "String" }));
-            if (binary) {
-                const decoded = c.unbase64(self.a, value) catch "";
-                value = try c.base64(self.a, decoded);
-            }
-            try items.put(self.a, name, .{ .name = name, .kind = kind, .value = value });
-        }
-        const result = try self.a.alloc(Attribute, items.count());
-        var vals = items.valueIterator();
-        for (result) |*attr| attr.* = vals.next().?.*;
-        std.mem.sort(Attribute, result, {}, Attribute.less);
-        return result;
-    }
-};
-const Filter = std.StringHashMapUnmanaged(void);
-fn allowed(filter: Filter, name: S) bool {
-    return filter.count() == 0 or filter.contains(name);
-}
-fn digestField(hash: *Md5, field: S) void {
-    var length: [4]u8 = undefined;
-    std.mem.writeInt(u32, &length, @intCast(field.len), .big);
-    hash.update(&length);
-    hash.update(field);
-}
-fn digest(a: A, attrs: []const Attribute, filter: Filter) !?S {
-    var hash = Md5.init(.{});
-    var used = false;
-    for (attrs) |attr| {
-        if (!allowed(filter, attr.name)) continue;
-        used = true;
-        const label = attr.transport();
-        digestField(&hash, attr.name);
-        digestField(&hash, label);
-        digestField(&hash, if (eq(label, "Binary")) try c.unbase64(a, attr.value) else attr.value);
-    }
-    if (!used) return null;
-    var raw: [16]u8 = undefined;
-    hash.final(&raw);
-    return try a.dupe(u8, &std.fmt.bytesToHex(raw, .lower));
-}
+const Wire = @import("sqs_wire.zig");
+const Message = Wire.Message;
+const input = @import("sqs_input.zig");
+const Form = input.Form;
+const Action = input.Action;
+const Queue = input.Queue;
+const Attribute = input.Attribute;
 fn wall(io: Io) i64 {
     return Io.Timestamp.now(io, .real).toMilliseconds();
 }
@@ -147,8 +34,7 @@ pub fn enqueue(db: *Store, a: A, io: Io, name: S, body: S, attrs: []const Attrib
     const msg = Message{ .id = try c.uuid(a, io), .body = body, .attrs = attrs, .sent = wall(io), .md5 = try a.dupe(u8, &std.fmt.bytesToHex(raw, .lower)), .generation = @intFromBool(delay > 0) };
     const k = try c.join(a, &.{ "msg", name, try c.next(db, a) });
     try db.put(k, try c.encode(a, msg), try c.encode(a, awake(io) + delay * 1000));
-    _ = db.queue_epoch.fetchAdd(1, .release);
-    io.futexWake(u32, &db.queue_epoch.raw, std.math.maxInt(u32));
+    notify(db, io);
     return msg;
 }
 
@@ -167,54 +53,31 @@ fn checkout(db: *Store, a: A, io: Io, name: S, k: S, visibility: i64) !Message {
     return msg;
 }
 
-fn render(a: A, w: *Io.Writer, msg: Message, system: Filter, filter: Filter) !void {
-    try w.print("<Message><MessageId>{s}</MessageId><ReceiptHandle>{s}</ReceiptHandle><MD5OfBody>{s}</MD5OfBody><Body>{s}</Body>", .{ msg.id, msg.receipt, msg.md5, try xml(a, msg.body) });
-    const props = [_]struct { S, S }{
-        .{ "ApproximateFirstReceiveTimestamp", try c.encode(a, msg.first) },
-        .{ "ApproximateReceiveCount", try c.encode(a, msg.count) },
-        .{ "SenderId", "AIDAIT2YO5URIRW7OHVHIG" },
-        .{ "SentTimestamp", try c.encode(a, msg.sent) },
-    };
-    for (props) |pair| if (allowed(system, pair[0])) {
-        try w.print("<Attribute><Name>{s}</Name><Value>{s}</Value></Attribute>", .{ pair[0], pair[1] });
-    };
-    if (try digest(a, msg.attrs, filter)) |md5| {
-        try w.print("<MD5OfMessageAttributes>{s}</MD5OfMessageAttributes>", .{md5});
-        for (msg.attrs) |attr| {
-            if (!allowed(filter, attr.name)) continue;
-            const tag = if (eq(attr.transport(), "Binary")) "BinaryValue" else "StringValue";
-            try w.print("<MessageAttribute><Name>{s}</Name><Value><{s}>{s}</{s}><DataType>{s}</DataType></Value></MessageAttribute>", .{ try xml(a, attr.name), tag, try xml(a, attr.value), tag, try xml(a, attr.kind) });
-        }
-    }
-    try w.writeAll("</Message>");
-}
-
-fn receive(db: *Store, a: A, io: Io, form: Form, name: S, queue: Queue) !S {
+fn receive(db: *Store, a: A, io: Io, form: Form, name: S, queue: Queue) ![]const Message {
     const prefix = try c.join(a, &.{ "msg", name, "" });
     const max = form.integer("MaxNumberOfMessages", 1, 1, 10);
     const visibility = form.integer("VisibilityTimeout", queue.visibility, 0, 43200);
-    const deadline = awake(io) + form.integer("WaitTimeSeconds", 0, 0, 20) * 1000;
-    const system = try form.filter("AttributeName");
-    const filter = try form.filter("MessageAttributeName");
+    const deadline = awake(io) + form.integer("WaitTimeSeconds", queue.wait_time, 0, 20) * 1000;
+    const queue_key = try c.join(a, &.{ "queue", name });
+    const result = try a.alloc(Message, @intCast(max));
     var scratch = std.heap.ArenaAllocator.init(c.heap);
     defer scratch.deinit();
     while (true) {
         const now = awake(io);
         var earliest = deadline;
         var count: usize = 0;
-        var result: Io.Writer.Allocating = .init(a);
+        if (db.get(queue_key) == null) return error.QueueMissing;
         for (try db.keys(scratch.allocator(), prefix)) |key| {
             const visible = try std.fmt.parseInt(i64, db.map.get(key).?.mime, 10);
             if (visible > now) {
                 earliest = @min(earliest, visible);
                 continue;
             }
-            const msg = try checkout(db, a, io, name, key, visibility);
-            try render(a, &result.writer, msg, system, filter);
+            result[count] = try checkout(db, a, io, name, key, visibility);
             count += 1;
             if (count == max) break;
         }
-        if (count > 0 or now >= deadline) return result.written();
+        if (count > 0 or now >= deadline) return result[0..count];
         // Arm against the sequence read under the mutex before releasing it.
         // Sends between unlock and wait change the value and prevent a lost wake.
         _ = scratch.reset(.{ .retain_with_limit = 65536 });
@@ -225,71 +88,123 @@ fn receive(db: *Store, a: A, io: Io, form: Form, name: S, queue: Queue) !S {
     }
 }
 
-fn fault(a: A, io: Io, code: S, reason: S) !Response {
-    return .{ .status = .bad_request, .mime = "text/xml", .body = try fmt(a, "<ErrorResponse xmlns=\"" ++ namespace ++ "\"><Error><Type>Sender</Type><Code>{s}</Code><Message>{s}</Message><Detail/></Error><ResponseMetadata><RequestId>{s}</RequestId></ResponseMetadata></ErrorResponse>", .{ code, try xml(a, reason), try c.uuid(a, io) }) };
-}
-fn missing(a: A, io: Io, comptime name: S) !Response {
-    return fault(a, io, "MissingParameter", "The request must contain the parameter " ++ name ++ ".");
-}
-fn response(a: A, io: Io, op: S, result: S) !Response {
-    const inner = if (eq(op, "DeleteMessage")) "" else try fmt(a, "<{s}Result>{s}</{s}Result>", .{ op, result, op });
-    return .{ .mime = "text/xml", .body = try fmt(a, "<?xml version=\"1.0\"?><{s}Response xmlns=\"" ++ namespace ++ "\">{s}<ResponseMetadata><RequestId>{s}</RequestId></ResponseMetadata></{s}Response>", .{ op, inner, try c.uuid(a, io), op }) };
-}
-pub fn handle(db: *Store, a: A, io: Io, r: c.Request) !Response {
-    var form = Form{ .a = a };
-    try form.read(r.body);
-    try form.read(r.query);
-    const op = form.get("Action");
-    if (op.len == 0) return fault(a, io, "MissingAction", "The request is missing the parameter Action.");
-    const action = std.meta.stringToEnum(Action, op) orelse return fault(a, io, "InvalidAction", try fmt(a, "The action {s} is not valid for this web service.", .{op}));
-    const url = form.get("QueueUrl");
-    const name = if (action == .CreateQueue or action == .GetQueueUrl) form.get("QueueName") else c.suffix(if (url.len > 0) url else r.path, '/');
-    if (action == .CreateQueue and name.len == 0) return missing(a, io, "QueueName");
-    if (name.len > 256 or std.mem.findScalar(u8, name, '/') != null) return fault(a, io, "InvalidParameterValue", "Invalid queue name.");
-    const k = try c.join(a, &.{ "queue", name });
-    var queue = if (db.get(k)) |data| try std.json.parseFromSliceLeaky(Queue, a, data, .{}) else if (action == .CreateQueue) Queue{} else return fault(a, io, "AWS.SimpleQueueService.NonExistentQueue", "The specified queue does not exist for this wsdl version.");
-    switch (action) {
-        .CreateQueue, .GetQueueUrl => {
-            if (action == .CreateQueue) {
-                try form.configure(&queue);
-                try db.save(k, try c.encode(a, queue));
-            }
-            const host = r.header("host");
-            return response(a, io, op, try fmt(a, "<QueueUrl>http://{s}/000000000000/{s}</QueueUrl>", .{ try xml(a, host), try xml(a, name) }));
-        },
-        .SendMessage => {
-            const body = form.get("MessageBody");
-            if (body.len == 0) return missing(a, io, "MessageBody");
-            const msg = try enqueue(db, a, io, name, body, try form.attributes(), form.integer("DelaySeconds", queue.delay, 0, 900));
-            const attrs = if (try digest(a, msg.attrs, .empty)) |sum| try fmt(a, "<MD5OfMessageAttributes>{s}</MD5OfMessageAttributes>", .{sum}) else "";
-            return response(a, io, op, try fmt(a, "<MD5OfMessageBody>{s}</MD5OfMessageBody>{s}<MessageId>{s}</MessageId>", .{ msg.md5, attrs, msg.id }));
-        },
-        .ReceiveMessage => return response(a, io, op, try receive(db, a, io, form, name, queue)),
-        .DeleteMessage => {
-            const receipt = form.get("ReceiptHandle");
-            if (receipt.len == 0) return missing(a, io, "ReceiptHandle");
-            const key = try receiptKey(a, name, receipt);
-            if (db.get(key)) |id| {
-                try db.remove(id);
-                try db.remove(key);
-            }
-            return response(a, io, op, "");
-        },
-        .GetQueueAttributes => {
-            var count: usize = 0;
-            const now = awake(io);
-            for (try db.keys(a, try c.join(a, &.{ "msg", name, "" }))) |key| {
-                if (try std.fmt.parseInt(i64, db.map.get(key).?.mime, 10) <= now) count += 1;
-            }
-            return response(a, io, op, try fmt(a, "<Attribute><Name>ApproximateNumberOfMessages</Name><Value>{d}</Value></Attribute>", .{count}));
-        },
-    }
-}
-
 /// In-process EventBridge delivery uses the same delay and visibility state
 /// as the Query API. Missing destination queues are best-effort misses.
 pub fn deliver(db: *Store, a: A, io: Io, name: S, body: S) !void {
     const data = db.get(try c.join(a, &.{ "queue", name })) orelse return;
     const queue = try std.json.parseFromSliceLeaky(Queue, a, data, .{});
     _ = try enqueue(db, a, io, name, body, &.{}, queue.delay);
+}
+
+fn url(a: A, host: S, name: S) !S {
+    return fmt(a, "http://{s}/000000000000/{s}", .{ host, name });
+}
+fn list(db: *Store, w: Wire, form: Form, host: S) !Response {
+    const a = w.a;
+    const marker = c.decodeToken(a, form.get("NextToken")) catch return w.fault("InvalidParameterValue", "Invalid NextToken.");
+    const max = form.integer("MaxResults", 1000, 1, 1000);
+    const prefix = form.get("QueueNamePrefix");
+    var names: std.ArrayList(S) = .empty;
+    var last: S = "";
+    var next: ?S = null;
+    for (try db.keys(a, "queue/")) |key| {
+        const name = key[6..];
+        if (!c.starts(name, prefix) or !std.mem.lessThan(u8, marker, name)) continue;
+        if (names.items.len == max) {
+            next = try c.base64(a, last);
+            break;
+        }
+        try names.append(a, try url(a, host, name));
+        last = name;
+    }
+    if (w.is_json) return w.json(.{ .QueueUrls = names.items, .NextToken = next });
+    var out: Io.Writer.Allocating = .init(a);
+    for (names.items) |value| try out.writer.print("<QueueUrl>{s}</QueueUrl>", .{try xml(a, value)});
+    if (next) |value| try out.writer.print("<NextToken>{s}</NextToken>", .{value});
+    return w.response(out.written());
+}
+fn notify(db: *Store, io: Io) void {
+    _ = db.queue_epoch.fetchAdd(1, .release);
+    io.futexWake(u32, &db.queue_epoch.raw, std.math.maxInt(u32));
+}
+fn noQueue(w: Wire) !Response {
+    return w.fault("AWS.SimpleQueueService.NonExistentQueue", "The specified queue does not exist for this wsdl version.");
+}
+pub fn handle(db: *Store, a: A, io: Io, r: c.Request) !Response {
+    var form = Form{ .a = a };
+    const target = r.header("x-amz-target");
+    const is_json = c.starts(target, "AmazonSQS.");
+    var w = Wire{ .a = a, .io = io, .op = "", .is_json = is_json };
+    if (is_json) {
+        form.readJson(c.suffix(target, '.'), r.body) catch return w.fault("SerializationException", "Invalid JSON request.");
+    } else {
+        try form.read(r.body);
+        try form.read(r.query);
+    }
+    const op = form.get("Action");
+    w.op = op;
+    if (op.len == 0) return w.fault("MissingAction", "The request is missing the parameter Action.");
+    const action = std.meta.stringToEnum(Action, op) orelse return w.fault("InvalidAction", try fmt(a, "The action {s} is not valid for this web service.", .{op}));
+    const host = r.header("host");
+    if (action == .ListQueues) return list(db, w, form, host);
+    const queue_url = form.get("QueueUrl");
+    const name = if (action == .CreateQueue or action == .GetQueueUrl) form.get("QueueName") else c.suffix(if (queue_url.len > 0) queue_url else r.path, '/');
+    if ((action == .CreateQueue or action == .GetQueueUrl) and name.len == 0) return w.missing("QueueName");
+    if (name.len > 256 or std.mem.findScalar(u8, name, '/') != null) return w.fault("InvalidParameterValue", "Invalid queue name.");
+    const key = try c.join(a, &.{ "queue", name });
+    var queue = if (db.get(key)) |raw| try std.json.parseFromSliceLeaky(Queue, a, raw, .{ .allocate = .alloc_always }) else if (action == .CreateQueue) Queue{ .created = wall(io) } else return noQueue(w);
+    switch (action) {
+        .ListQueues => unreachable,
+        .CreateQueue, .GetQueueUrl, .SetQueueAttributes => {
+            if (action != .GetQueueUrl) {
+                try form.configure(&queue);
+                queue.modified = wall(io);
+                try db.save(key, try c.encode(a, queue));
+                if (action == .SetQueueAttributes) return w.empty();
+            }
+            const value = try url(a, host, name);
+            if (is_json) return w.json(.{ .QueueUrl = value });
+            return w.response(try fmt(a, "<QueueUrl>{s}</QueueUrl>", .{try xml(a, value)}));
+        },
+        .GetQueueAttributes => return @import("sqs_attributes.zig").get(db, w, form, name, queue),
+        .SendMessage => {
+            const body = form.get("MessageBody");
+            if (body.len == 0) return w.missing("MessageBody");
+            if (!@import("s3_xml.zig").validText(body)) return w.fault("InvalidMessageContents", "Message body is not valid XML text.");
+            const msg = try enqueue(db, a, io, name, body, try form.attributes(), form.integer("DelaySeconds", queue.delay, 0, 900));
+            return w.sent(msg);
+        },
+        .ReceiveMessage => {
+            const messages = receive(db, a, io, form, name, queue) catch |err| switch (err) {
+                error.QueueMissing => return noQueue(w),
+                else => return err,
+            };
+            return w.received(form, messages);
+        },
+        .DeleteMessage, .ChangeMessageVisibility => {
+            const receipt = form.get("ReceiptHandle");
+            if (receipt.len == 0) return w.missing("ReceiptHandle");
+            const receipt_key = try receiptKey(a, name, receipt);
+            if (db.get(receipt_key)) |id| {
+                if (action == .DeleteMessage) {
+                    try db.remove(id);
+                    try db.remove(receipt_key);
+                } else {
+                    const visibility = form.integer("VisibilityTimeout", -1, 0, 43200);
+                    if (visibility < 0) return w.missing("VisibilityTimeout");
+                    const bytes = db.get(id) orelse return w.fault("MessageNotInflight", "Message is no longer in flight.");
+                    try db.put(id, bytes, try c.encode(a, awake(io) + visibility * 1000));
+                    notify(db, io);
+                }
+            } else if (action == .ChangeMessageVisibility) return w.fault("ReceiptHandleIsInvalid", "Invalid receipt handle.");
+            return w.empty();
+        },
+        .DeleteQueue, .PurgeQueue => {
+            try c.removePrefix(db, a, try c.join(a, &.{ "msg", name, "" }));
+            try c.removePrefix(db, a, try c.join(a, &.{ "receipt", name, "" }));
+            if (action == .DeleteQueue) try db.remove(key);
+            notify(db, io);
+            return w.empty();
+        },
+    }
 }

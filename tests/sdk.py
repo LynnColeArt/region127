@@ -1,0 +1,135 @@
+"""Optional round trips through unmodified boto3 clients using loopback only."""
+import json
+import unittest
+import boto3
+from botocore.config import Config
+from support import Case
+from test_lambda import package
+
+
+class SDK(Case):
+    def client(self, service):
+        route = {"s3": "", "dynamodb": "/ddb", "events": "/eventbridge", "lambda": "",
+                 "stepfunctions": "/sfn", "sqs": "/sqs", "s3vectors": "/s3vectors",
+                 "kinesis": "/kinesis"}[service]
+        return boto3.client(service, endpoint_url="http://" + self.server.host + route,
+                            config=Config(retries={"max_attempts": 0}, proxies={}, s3={"addressing_style": "path"}),
+                            region_name="us-east-1", aws_access_key_id="fixture", aws_secret_access_key="fixture")
+
+    def test_s3(self):
+        s3 = self.client("s3")
+        s3.create_bucket(Bucket="samples")
+        key = dict(Bucket="samples", Key="a b/雪.txt")
+        s3.put_object(**key, Body=b"abc", Metadata={"typed": "yes"})
+        head = s3.head_object(**key)
+        self.assertEqual(head["Metadata"]["typed"], "yes")
+        self.assertEqual(s3.list_objects_v2(Bucket="samples")["Contents"][0]["Key"], key["Key"])
+        self.assertEqual(s3.get_object(**key, Range="bytes=1-")["Body"].read(), b"bc")
+        s3.delete_objects(Bucket="samples", Delete={"Objects": [{"Key": key["Key"]}]})
+        s3.delete_bucket(Bucket="samples")
+
+    def test_dynamodb(self):
+        db = self.client("dynamodb")
+        table = {"TableName": "inventory"}
+        db.create_table(**table, KeySchema=[dict(AttributeName="pk", KeyType="HASH")],
+                        AttributeDefinitions=[dict(AttributeName="pk", AttributeType="S")], BillingMode="PAY_PER_REQUEST")
+        key = {"pk": {"S": "item"}}
+        db.put_item(**table, Item=key, ConditionExpression="attribute_not_exists(pk)")
+        change = db.update_item(**table, Key=key, UpdateExpression="SET amount = :v",
+                                ExpressionAttributeValues={":v": {"N": "4.1"}}, ReturnValues="ALL_NEW")
+        self.assertEqual(change["Attributes"]["amount"], {"N": "4.1"})
+        self.assertEqual(db.get_item(**table, Key=key)["Item"], change["Attributes"])
+        self.assertEqual(db.query(**table, KeyConditionExpression="pk = :x",
+                                  ExpressionAttributeValues={":x": key["pk"]})["Count"], 1)
+        with self.assertRaises(db.exceptions.ConditionalCheckFailedException):
+            db.put_item(**table, Item=key, ConditionExpression="attribute_not_exists(pk)")
+
+    def test_sqs(self):
+        sqs = self.client("sqs")
+        url = sqs.create_queue(QueueName="jobs")["QueueUrl"]
+        fields = {"QueueUrl": url}
+        payload = {"data": {"BinaryValue": b"\0\xff", "DataType": "Binary"}}
+        sent = sqs.send_message(**fields, MessageBody="do work", MessageAttributes=payload)
+        got = sqs.receive_message(**fields, MessageAttributeNames=["All"])["Messages"][0]
+        self.assertEqual(got["MessageId"], sent["MessageId"])
+        self.assertEqual(got["Body"], "do work")
+        self.assertEqual(got["MessageAttributes"], payload)
+        sqs.delete_message(**fields, ReceiptHandle=got["ReceiptHandle"])
+        self.assertFalse(sqs.receive_message(**fields).get("Messages"))
+
+    def test_sqs_protocol_interop(self):
+        client = self.client("sqs")
+        url = client.create_queue(QueueName="inbox")["QueueUrl"]
+        client.send_message(QueueUrl=url, MessageBody="inspect")
+        msg = self.server.sqs("ReceiveMessage", QueueUrl=url).find(".//Message")
+        self.assertEqual(msg.findtext("Body"), "inspect")
+        stats = client.get_queue_attributes(QueueUrl=url, AttributeNames=["All"])["Attributes"]
+        self.assertEqual(stats["ApproximateNumberOfMessagesNotVisible"], "1")
+        client.change_message_visibility(QueueUrl=url, ReceiptHandle=msg.findtext("ReceiptHandle"), VisibilityTimeout=0)
+        visible = self.server.sqs("GetQueueAttributes", QueueUrl=url, **{"AttributeName.1": "ApproximateNumberOfMessages"})
+        self.assertEqual(visible.findtext(".//Value"), "1")
+        client.purge_queue(QueueUrl=url)
+        client.delete_queue(QueueUrl=url)
+
+    def test_lambda(self):
+        client = self.client("lambda")
+        fn = dict(FunctionName="echo")
+        raw = package()
+        client.create_function(**fn, Runtime="python3.12", Role="arn:aws:iam::000000000000:role/test",
+                               Handler="main.handler", Code={"ZipFile": raw})
+        self.assertEqual(client.get_function(**fn)["Configuration"]["CodeSize"], len(raw))
+        invocation = client.invoke(**fn, Payload=b'{"request":"test"}', LogType="Tail")
+        self.assertEqual(invocation["Payload"].read(), b'{"request":"test"}')
+        self.assertEqual(invocation["ExecutedVersion"], "$LATEST")
+        client.delete_function(**fn)
+
+    def test_events(self):
+        events = self.client("events")
+        events.create_event_bus(Name="bus")
+        pat = json.dumps({"source": ["sample"]})
+        req = dict(EventBusName="bus", Name="rule")
+        events.put_rule(**req, EventPattern=pat)
+        self.assertEqual(json.loads(events.describe_rule(**req)["EventPattern"]), {"source": ["sample"]})
+        result = events.put_events(Entries=[dict(EventBusName="bus", Source="sample",
+                                                  DetailType="test", Detail='{"ok":true}')])
+        self.assertEqual(result["FailedEntryCount"], 0)
+        self.assertTrue(result["Entries"][0]["EventId"])
+
+    def test_stepfunctions(self):
+        states = self.client("stepfunctions")
+        definition = {"StartAt": "done", "States": {"done": {"Type": "Succeed"}}}
+        arn = states.create_state_machine(name="simple", definition=json.dumps(definition),
+                                          roleArn="arn:aws:iam::000000000000:role/test")["stateMachineArn"]
+        execution = states.start_execution(stateMachineArn=arn, input='{"n":1}')["executionArn"]
+        summary = states.describe_execution(executionArn=execution)
+        self.assertEqual(summary["status"], "SUCCEEDED")
+        self.assertEqual(json.loads(summary["output"]), {"n": 1})
+
+    def test_kinesis(self):
+        client = self.client("kinesis")
+        stream = dict(StreamName="records")
+        client.create_stream(**stream, ShardCount=1)
+        record = client.put_record(**stream, Data=b"test", PartitionKey="key")
+        cursor = client.get_shard_iterator(**stream, ShardId=record["ShardId"],
+                                            ShardIteratorType="TRIM_HORIZON")["ShardIterator"]
+        records = client.get_records(ShardIterator=cursor)
+        self.assertTrue(records["NextShardIterator"])
+        got = records["Records"][0]
+        self.assertEqual(got["PartitionKey"], "key")
+        self.assertEqual(got["Data"], b"test")
+
+    def test_s3vectors(self):
+        vec = self.client("s3vectors")
+        index = dict(vectorBucketName="samples", indexName="test")
+        vec.create_vector_bucket(vectorBucketName="samples")
+        vec.create_index(**index, dataType="float32", dimension=2, distanceMetric="cosine")
+        data = {"float32": [1., 0.]}
+        vec.put_vectors(**index, vectors=[{"key": "abc", "data": data}])
+        self.assertEqual(vec.get_vectors(**index, keys=["abc"], returnData=True)["vectors"][0]["data"], data)
+        result = vec.query_vectors(**index, topK=1, queryVector=data, returnDistance=True)
+        self.assertEqual(result["vectors"][0]["key"], "abc")
+        self.assertAlmostEqual(result["vectors"][0]["distance"], 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

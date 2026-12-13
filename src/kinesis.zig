@@ -119,7 +119,7 @@ fn iterator(db: *Store, a: A, n: S, count: usize, v: V) !Response {
     } else if (typ.len != 0 and !eq(typ, "TRIM_HORIZON")) return invalid(a, try fmt(a, "Unknown ShardIteratorType {s}.", .{typ}));
     return json(a, .{ .ShardIterator = try it.encode(a) });
 }
-fn getRecords(db: *Store, a: A, v: V) !Response {
+fn getRecords(db: *Store, a: A, v: V, sdk: bool) !Response {
     var it = Iterator.decode(a, text(v, "ShardIterator")) catch return expired(a, "The provided shard iterator is not valid.");
     const size = db.get(try c.join(a, &.{ "stream", it.s })) orelse return expired(a, "The stream for this iterator no longer exists.");
     if (!validShard(it.h, try std.fmt.parseInt(usize, size, 10))) return expired(a, "The shard for this iterator no longer exists.");
@@ -130,9 +130,18 @@ fn getRecords(db: *Store, a: A, v: V) !Response {
     for (records) |*record| {
         const key = try recordKey(a, it.s, it.h, it.e);
         record.* = try c.parse(a, db.get(key) orelse return error.Invalid);
+        if (sdk) {
+            // On the SDK endpoint Data already arrived base64 encoded.
+            const inner = try c.unbase64(a, c.text(record.*, "Data"));
+            if (c.unbase64(a, inner)) |_| {
+                try record.object.put(a, "Data", c.string(inner));
+            } else |_| {}
+        }
         it.e += 1;
     }
-    return json(a, .{ .Records = records, .ShardIterator = try it.encode(a), .MillisBehindLatest = 0 });
+    const token = try it.encode(a);
+    if (sdk) return json(a, .{ .Records = records, .NextShardIterator = token, .MillisBehindLatest = 0 });
+    return json(a, .{ .Records = records, .ShardIterator = token, .MillisBehindLatest = 0 });
 }
 
 // Match the service's minimum uint32(hash+index), including wraparound.
@@ -158,7 +167,7 @@ fn putRecord(db: *Store, a: A, n: S, count: usize, v: V, batch: bool) !PutResult
     return .{ .ShardId = shard, .SequenceNumber = seq, .ErrorCode = if (batch) "" else null };
 }
 
-pub fn handle(db: *Store, a: A, target: S, v: V) !Response {
+pub fn handle(db: *Store, a: A, target: S, v: V, sdk: bool) !Response {
     if (target.len == 0) return fault(a, "ResourceNotFoundException", "The request is missing X-Amz-Target.");
     const op = std.meta.stringToEnum(Operation, target) orelse return fault(a, "ResourceNotFoundException", try fmt(a, "Unknown target: {s}", .{target}));
     const n = text(v, "StreamName");
@@ -178,7 +187,7 @@ pub fn handle(db: *Store, a: A, target: S, v: V) !Response {
             try db.save(k, try c.encode(a, count));
             return .{};
         },
-        .GetRecords => return getRecords(db, a, v),
+        .GetRecords => return getRecords(db, a, v, sdk),
         .SplitShard => return json(a, .{ .ShardId = text(v, "ShardId") }),
         .MergeShards => return c.empty(),
         else => {},

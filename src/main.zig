@@ -27,8 +27,24 @@ const Service = enum {
     kinesis,
     sfn,
     s3vectors,
-    fn fromPath(path: S) Service {
-        var parts = std.mem.splitScalar(u8, path, '/');
+    fn fromRequest(r: Request) Service {
+        // SDK endpoint resolvers can elide the trailing slash on a service
+        // URL. Do not reserve an S3 bucket name on unsigned bucket requests.
+        if (r.method == .POST) {
+            const target = r.header("x-amz-target");
+            inline for (.{
+                .{ "DynamoDB_20120810.", Service.ddb },
+                .{ "AmazonSQS.", Service.sqs },
+                .{ "AWSEvents.", Service.eventbridge },
+                .{ "Kinesis_20131202.", Service.kinesis },
+                .{ "AWSStepFunctions.", Service.sfn },
+                .{ "S3Vectors.", Service.s3vectors },
+            }) |route_info| {
+                if ((r.path.len == 0 or eq(r.path, @tagName(route_info[1]))) and starts(target, route_info[0])) return route_info[1];
+            }
+            if (starts(r.path, "000000000000/") or eq(r.path, "sqs")) return .sqs;
+        }
+        var parts = std.mem.splitScalar(u8, r.path, '/');
         const first = parts.first();
         if (parts.next() == null) return .s3;
         if (eq(first, "2015-03-31")) return .lambda;
@@ -54,7 +70,7 @@ fn dispatch(db: *Store, a: A, io: Io, r: Request, svc: Service) !Response {
     switch (svc) {
         .ddb => return @import("dynamodb.zig").handle(db, a, op, v, io),
         .eventbridge => return @import("events.zig").handle(db, a, op, v, io, r),
-        .kinesis => return @import("kinesis.zig").handle(db, a, op, v),
+        .kinesis => return @import("kinesis.zig").handle(db, a, op, v, !starts(r.path, "kinesis/")),
         .sfn => return @import("states.zig").handle(db, a, op, v, io),
         .s3vectors => return @import("vectors.zig").handle(db, a, if (op.len > 0) op else c.suffix(std.mem.trimEnd(u8, r.path, "/"), '/'), v, io),
         else => unreachable,
@@ -62,7 +78,7 @@ fn dispatch(db: *Store, a: A, io: Io, r: Request, svc: Service) !Response {
 }
 
 fn route(r: Request, db: *Store, a: A, io: Io) !Response {
-    const svc = Service.fromPath(r.path);
+    const svc = Service.fromRequest(r);
     try db.mutex.lock(io);
     defer db.mutex.unlock(io);
     db.begin(a);
