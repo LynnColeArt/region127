@@ -56,7 +56,7 @@ fn dispatch(db: *Store, a: A, io: Io, r: Request, svc: Service) !Response {
         .eventbridge => return @import("events.zig").handle(db, a, op, v),
         .kinesis => return @import("kinesis.zig").handle(db, a, op, v),
         .sfn => return @import("states.zig").handle(db, a, op, v, io),
-        .s3vectors => return @import("vectors.zig").handle(db, a, if (op.len > 0) op else r.path["s3vectors/".len..], v),
+        .s3vectors => return @import("vectors.zig").handle(db, a, if (op.len > 0) op else c.suffix(std.mem.trimEnd(u8, r.path, "/"), '/'), v, io),
         else => unreachable,
     }
 }
@@ -74,12 +74,13 @@ fn route(r: Request, db: *Store, a: A, io: Io) !Response {
             .s3, .sqs => try failure(a, .bad_request, "InvalidRequest"),
             .kinesis => try @import("kinesis.zig").invalid(a, "Malformed JSON request body."),
             .sfn => try @import("states.zig").invalid(a, "Malformed JSON request body."),
+            .s3vectors => try @import("vectors.zig").invalid(a, "Invalid S3 Vectors request."),
             .lambda => try jerr(a, "InvalidParameterValueException"),
             else => try jerr(a, "ValidationException"),
         },
     };
-    if (svc == .kinesis) {
-        response.mime = c.json11;
+    if (svc == .kinesis or svc == .s3vectors) {
+        response.mime = if (svc == .kinesis) c.json11 else "application/json";
         try response.add(a, "x-amzn-RequestId", try c.uuid(a, io));
     }
     if (@intFromEnum(response.status) < 400) {
