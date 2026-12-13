@@ -55,7 +55,7 @@ fn dispatch(db: *Store, a: A, io: Io, r: Request, svc: Service) !Response {
         .ddb => return @import("dynamodb.zig").handle(db, a, op, v),
         .eventbridge => return @import("events.zig").handle(db, a, op, v),
         .kinesis => return @import("kinesis.zig").handle(db, a, op, v),
-        .sfn => return @import("states.zig").handle(db, a, op, v, Io.Timestamp.now(io, .real).toSeconds()),
+        .sfn => return @import("states.zig").handle(db, a, op, v, io),
         .s3vectors => return @import("vectors.zig").handle(db, a, if (op.len > 0) op else r.path["s3vectors/".len..], v),
         else => unreachable,
     }
@@ -69,9 +69,11 @@ fn route(r: Request, db: *Store, a: A, io: Io) !Response {
     var commit = false;
     defer db.finish(commit);
     var response = dispatch(db, a, io, r, svc) catch |err| switch (err) {
-        error.OutOfMemory, error.StoreFull => return err,
+        error.OutOfMemory, error.StoreFull, error.Canceled => return err,
         else => switch (svc) {
             .s3, .sqs => try failure(a, .bad_request, "InvalidRequest"),
+            .kinesis => try @import("kinesis.zig").invalid(a, "Malformed JSON request body."),
+            .sfn => try @import("states.zig").invalid(a, "Malformed JSON request body."),
             .lambda => try jerr(a, "InvalidParameterValueException"),
             else => try jerr(a, "ValidationException"),
         },

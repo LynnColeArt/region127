@@ -1,104 +1,171 @@
+//! The Go executable runs ASL synchronously. Task, Map and Parallel nodes
+//! advance through the graph without calling external services.
 const std = @import("std");
 const c = @import("core.zig");
+const Io = c.Io;
 const A = c.A;
 const S = c.S;
-const fmt = c.fmt;
 const V = c.V;
-const Response = c.Response;
 const Store = c.Store;
-const eq = c.eq;
-const starts = c.starts;
-const join = c.join;
-const parse = c.parse;
-const encode = c.encode;
-const field = c.field;
-const str = c.str;
-const nameOf = c.nameOf;
-const array = c.array;
+const Response = c.Response;
+const fmt = c.fmt;
 const json = c.json;
-const jerr = c.jerr;
-const missing = c.missing;
-const unknown = c.unknown;
-const empty = c.empty;
-const next = c.next;
-const list = c.list;
+const eq = c.eq;
+const text = c.text;
 
-pub fn handle(db: *Store, a: A, op: S, v: V, now: i64) !Response {
-    if (eq(op, "ListStateMachines")) return json(a, .{ .stateMachines = try list(db, a, "machine/") });
-    if (eq(op, "DescribeExecution") or eq(op, "StopExecution")) {
-        const key = try join(a, &.{ "exec", try nameOf(v, "executionArn") });
-        const ex = try parse(a, db.get(key) orelse return missing(a));
-        if (eq(op, "StopExecution")) return jerr(a, "ExecutionNotRunning");
-        return json(a, ex);
-    }
-    if (eq(op, "CreateStateMachine")) {
-        const n = try nameOf(v, "name");
-        const arn = try fmt(a, "arn:aws:states:us-east-1:123456789012:stateMachine:{s}", .{n});
-        const key = try join(a, &.{ "machine", arn });
-        if (db.get(key) != null) return jerr(a, "StateMachineAlreadyExists");
-        const def = try str(v, "definition");
-        const doc = try parse(a, def);
-        _ = try field(try field(doc, "States"), try str(doc, "StartAt"));
-        try db.save(key, try encode(a, .{ .stateMachineArn = arn, .name = n, .definition = def, .status = "ACTIVE", .creationDate = now }));
-        return json(a, .{ .stateMachineArn = arn, .creationDate = now });
-    }
-    const arn = try nameOf(v, "stateMachineArn");
-    const key = try join(a, &.{ "machine", arn });
-    const machine = try parse(a, db.get(key) orelse return missing(a));
-    if (eq(op, "DescribeStateMachine")) return json(a, machine);
-    if (eq(op, "DeleteStateMachine")) {
-        try db.remove(key);
-        return empty();
-    }
-    if (eq(op, "ListExecutions")) {
-        var result: std.ArrayList(V) = .empty;
-        for (try list(db, a, "exec/")) |ex| if (eq(try str(ex, "stateMachineArn"), arn)) {
-            try result.append(a, ex);
+const Operation = enum {
+    CreateStateMachine,
+    DescribeStateMachine,
+    DeleteStateMachine,
+    ListStateMachines,
+    StartExecution,
+    DescribeExecution,
+    ListExecutions,
+    StopExecution,
+};
+const arnPrefix = "arn:aws:states:us-east-1:000000000000:";
+const errorPrefix = "com.amazonaws.swf.service.v2.model#";
+fn now(io: Io) i64 {
+    return Io.Timestamp.now(io, .real).toSeconds();
+}
+pub fn invalid(a: A, reason: S) !Response {
+    return c.fault(a, errorPrefix ++ "InvalidDefinition", reason);
+}
+fn missing(a: A, kind: S, arn: S) !Response {
+    return c.fault(a, errorPrefix ++ "ExecutionDoesNotExist", try fmt(a, "{s} Does Not Exist: {s}", .{ kind, arn }));
+}
+fn create(db: *Store, a: A, v: V, io: Io) !Response {
+    const n = text(v, "name");
+    if (n.len == 0) return invalid(a, "name must not be empty.");
+    const def = text(v, "definition");
+    if (def.len == 0) return invalid(a, "definition must not be empty.");
+    const doc = c.parse(a, def) catch return invalid(a, "definition must be a valid ASL JSON document.");
+    if (doc != .object) return invalid(a, "definition must be a valid ASL JSON document.");
+    const key = try c.join(a, &.{ "machine", n });
+    if (db.get(key) != null) return c.fault(a, errorPrefix ++ "ConflictException", try fmt(a, "State Machine {s} already exists.", .{n}));
+    const arn = try fmt(a, arnPrefix ++ "stateMachine:{s}", .{n});
+    const created = now(io);
+    try db.save(key, try c.encode(a, .{ .name = n, .stateMachineArn = arn, .description = text(v, "description"), .definition = doc, .roleArn = "", .creationDate = created }));
+    return json(a, .{ .stateMachineArn = arn, .creationDate = created });
+}
+
+fn choiceMatches(choice: V, input: V) bool {
+    const path = text(choice, "Variable");
+    if (path.len == 0 or choice != .object) return false;
+    const actual = c.get(input, if (c.starts(path, "$.")) path[2..] else path);
+    inline for (.{ "Equals", "StringEquals", "NumericEquals", "BooleanEquals" }) |op| {
+        if (choice.object.get(op)) |want| return switch (want) {
+            .string => actual == .string and eq(actual.string, want.string),
+            .bool => actual == .bool and actual.bool == want.bool,
+            .integer, .float => (c.asFloat(actual) catch return false) == (c.asFloat(want) catch return false),
+            else => false,
         };
-        return json(a, .{ .executions = result.items });
     }
-    if (!eq(op, "StartExecution")) return unknown(a);
-    const n = if (v.object.contains("name")) try nameOf(v, "name") else try next(db, a);
-    const id = try fmt(a, "arn:aws:states:us-east-1:123456789012:execution:{s}:{s}", .{ try str(machine, "name"), n });
-    const k = try join(a, &.{ "exec", id });
-    if (db.get(k) != null) return jerr(a, "ExecutionAlreadyExists");
-    const doc = try parse(a, try str(machine, "definition"));
-    var current = try str(doc, "StartAt");
-    const input = str(v, "input") catch "{}";
-    _ = try parse(a, input);
-    var output: S = input;
-    var status: S = "SUCCEEDED";
-    for (0..1024) |_| {
-        const state = try field(try field(doc, "States"), current);
-        const kind = try str(state, "Type");
-        if (eq(kind, "Succeed")) break;
-        if (eq(kind, "Fail")) {
-            status = "FAILED";
-            break;
+    inline for (.{ .{ "IsString", actual == .string }, .{ "IsBoolean", actual == .bool }, .{ "IsNumeric", actual == .integer or actual == .float }, .{ "IsNull", actual == .null } }) |pair| {
+        if (choice.object.get(pair[0])) |value| return value == .bool and value.bool == pair[1];
+    }
+    const x = c.asFloat(actual) catch return false;
+    inline for (.{ "GreaterThan", "NumericGreaterThan", "LessThan", "NumericLessThan" }) |op| {
+        if (choice.object.get(op)) |value| {
+            const y = c.asFloat(value) catch return false;
+            return if (std.mem.endsWith(u8, op, "GreaterThan")) x > y else x < y;
         }
+    }
+    return false;
+}
+
+const Outcome = struct { status: S = "SUCCEEDED", output: S, end: ?i64 = null };
+fn execute(db: *Store, a: A, io: Io, definition: V, input: S) !Outcome {
+    var current = text(definition, "StartAt");
+    const states = c.get(definition, "States");
+    var value = c.parse(a, input) catch c.object();
+    if (value != .object and value != .null) value = c.object();
+    for (0..100) |_| {
+        const state = c.field(states, current) catch return .{ .status = "FAILED", .output = try fmt(a, "unknown state {s}", .{current}) };
+        const kind = text(state, "Type");
+        if (eq(kind, "Fail")) {
+            return .{ .status = "FAILED", .end = now(io), .output = try c.encode(a, .{ .Error = text(state, "Error"), .Cause = text(state, "Cause") }) };
+        }
+        if (eq(kind, "Wait")) {
+            const seconds = c.asFloat(c.get(state, "Seconds")) catch 0;
+            if (seconds > 0) {
+                if (seconds > 86400) return error.Invalid;
+                try db.wait(io, .fromNanoseconds(@intFromFloat(seconds * 1e9)));
+            }
+        }
+        if (eq(kind, "Pass")) if (c.field(state, "Result")) |result| {
+            value = result;
+        } else |_| {};
+        if (eq(kind, "Succeed") or c.boolean(state, "End")) return .{ .output = try c.encode(a, value), .end = now(io) };
         if (eq(kind, "Choice")) {
-            const obj = try parse(a, output);
-            const choices = try array(state, "Choices");
-            for (choices) |choice| {
-                const variable = try str(choice, "Variable");
-                if (!starts(variable, "$.")) return error.Invalid;
-                const val = field(obj, variable[2..]) catch continue;
-                var matched = false;
-                inline for (.{ "Equals", "StringEquals", "NumericEquals", "BooleanEquals" }) |label| {
-                    if (choice.object.get(label)) |expected| matched = eq(try encode(a, val), try encode(a, expected));
-                }
-                if (matched) {
-                    current = try str(choice, "Next");
+            current = text(state, "Default");
+            for (c.array(state, "Choices") catch &.{}) |branch| {
+                if (choiceMatches(branch, value)) {
+                    current = text(branch, "Next");
                     break;
                 }
-            } else current = try str(state, "Default");
-            continue;
+            }
+        } else if (eq(kind, "Wait") or eq(kind, "Task") or eq(kind, "Parallel") or eq(kind, "Map") or eq(kind, "Pass")) {
+            current = text(state, "Next");
         }
-        if (!eq(kind, "Pass") and !eq(kind, "Task") and !eq(kind, "Map") and !eq(kind, "Parallel")) return jerr(a, "UnsupportedState");
-        if (state.object.get("Result")) |result| output = try encode(a, result);
-        if (state.object.get("End")) |end| if (end == .bool and end.bool) break;
-        current = try str(state, "Next");
-    } else return jerr(a, "ExecutionLimitExceeded");
-    try db.save(k, try encode(a, .{ .executionArn = id, .stateMachineArn = arn, .name = n, .status = status, .input = input, .output = output, .startDate = now, .endDate = now }));
-    return json(a, .{ .executionArn = id, .startDate = now });
+    }
+    return .{ .status = "FAILED", .output = "execution step limit exhausted" };
+}
+fn start(db: *Store, a: A, v: V, machine: V, io: Io) !Response {
+    const arn = text(v, "stateMachineArn");
+    const n = c.str(v, "name") catch try fmt(a, "exec-{s}", .{try c.uuid(a, io)});
+    const id = try fmt(a, arnPrefix ++ "execution:{s}:{s}", .{ arn, n });
+    const input = text(v, "input");
+    const started = now(io);
+    const result = try execute(db, a, io, c.get(machine, "definition"), input);
+    const entry = .{ .executionArn = id, .stateMachineArn = text(machine, "stateMachineArn"), .name = n, .status = result.status, .input = input, .output = result.output, .startDate = started, .endDate = result.end };
+    try db.save(try c.join(a, &.{ "exec", n }), try c.encode(a, entry));
+    return json(a, .{ .executionArn = id, .startDate = started });
+}
+
+pub fn handle(db: *Store, a: A, target: S, v: V, io: Io) !Response {
+    if (target.len == 0) return invalid(a, "X-Amz-Target header is required.");
+    const op = std.meta.stringToEnum(Operation, target) orelse return invalid(a, try fmt(a, "Unknown target {s}.", .{target}));
+    const arn = text(v, "stateMachineArn");
+    const key = try c.join(a, &.{ "machine", c.suffix(arn, ':') });
+    switch (op) {
+        .CreateStateMachine => return create(db, a, v, io),
+        .ListStateMachines => {
+            const machines = try c.list(db, a, "machine/");
+            for (machines) |*machine| {
+                for ([_]S{ "description", "definition", "roleArn" }) |name| _ = machine.object.swapRemove(name);
+            }
+            return json(a, .{ .stateMachines = machines, .nextToken = "" });
+        },
+        .ListExecutions => {
+            var result: std.ArrayList(V) = .empty;
+            for (try c.list(db, a, "exec/")) |ex| {
+                if (arn.len > 0 and !eq(arn, text(ex, "stateMachineArn"))) continue;
+                var summary = ex;
+                _ = summary.object.swapRemove("input");
+                _ = summary.object.swapRemove("output");
+                try result.append(a, summary);
+            }
+            return json(a, .{ .executions = result.items, .nextToken = "" });
+        },
+        .DescribeExecution, .StopExecution => {
+            const id = text(v, "executionArn");
+            const k = try c.join(a, &.{ "exec", c.suffix(id, ':') });
+            var ex = try c.parse(a, db.get(k) orelse return missing(a, "Execution", id));
+            if (op == .DescribeExecution) return json(a, ex);
+            const ended = now(io);
+            try ex.object.put(a, "status", c.string("ABORTED"));
+            try ex.object.put(a, "endDate", .{ .integer = ended });
+            try db.save(k, try c.encode(a, ex));
+            return json(a, .{ .stopDate = ended });
+        },
+        .DeleteStateMachine => {
+            try db.remove(key);
+            return .{ .mime = c.json10 };
+        },
+        .DescribeStateMachine, .StartExecution => {
+            const machine = try c.parse(a, db.get(key) orelse return missing(a, "State Machine", arn));
+            return if (op == .DescribeStateMachine) json(a, machine) else start(db, a, v, machine, io);
+        },
+    }
 }

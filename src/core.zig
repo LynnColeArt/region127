@@ -126,6 +126,29 @@ pub const Store = struct {
         if (self.journal) |*log| try log.changes.ensureUnusedCapacity(log.arena, 1);
     }
 
+    /// A wait must start before any mutation. Callers may only carry
+    /// arena-owned values across a pause. Recheck shared state on return.
+    pub const Pause = struct {
+        store: *Store,
+        io: Io,
+        arena: A,
+        pub fn relock(self: Pause) void {
+            self.store.mutex.lockUncancelable(self.io);
+            self.store.begin(self.arena);
+        }
+    };
+    pub fn pause(self: *Store, io: Io) !Pause {
+        const log = self.journal orelse return error.NoTransaction;
+        if (log.changes.items.len != 0) return error.PendingChanges;
+        self.journal = null;
+        self.mutex.unlock(io);
+        return .{ .store = self, .io = io, .arena = log.arena };
+    }
+    pub fn wait(self: *Store, io: Io, duration: Io.Duration) !void {
+        const paused = try self.pause(io);
+        defer paused.relock();
+        try io.sleep(duration, .awake);
+    }
     pub fn persistent(k: S) bool {
         return starts(k, "ddb/") or starts(k, "item/") or starts(k, "bus/") or starts(k, "rule/");
     }
