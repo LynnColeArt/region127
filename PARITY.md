@@ -88,7 +88,7 @@ The [SigV4 comparison](tests/signatures.zig) compiles the public Zig package int
 
 ## Verification
 
-The [test runner](tests/check.py) combines the following checks for each Zig build. The counts below apply to each build separately. The HTTP response counts above are included in the two comparison groups.
+The [test runner](tests/check.py) combines the following checks for each Zig build. The counts below apply to each Linux build with all optional suites enabled. The HTTP response counts above are included in the two comparison groups.
 
 | Group | Tests |
 | --- | ---: |

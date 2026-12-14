@@ -2,7 +2,7 @@
 
 *We have AWS at home.*
 
-Your nearest AWS region is `127.0.0.1`. Region 127 runs as a local HTTP server or an embedded Zig library. It ports the eight HTTP services in [Flocigo](https://github.com/LynnColeArt/flocigo) to Zig 0.16.0. The server builds from the Zig standard library alone. Development and verification use Linux x86-64.
+Your nearest AWS region is `127.0.0.1`. Region 127 runs as a local HTTP server or an embedded Zig library. It ports the eight HTTP services in [Flocigo](https://github.com/LynnColeArt/flocigo) to Zig 0.16.0. The server builds from the Zig standard library alone. The standard checks run on Linux and macOS. The reference comparisons use Linux x86-64.
 
 See [functional coverage](PARITY.md) for the operation list and deliberate differences. The [benchmark report](BENCHMARKS.md) and [offline explorer](bench/explorer.html) compare Zig, Go, the JVM and native Java. The [memory results](MEMORY.md) cover storage reuse, lifetime tests and external instrumentation.
 
@@ -126,12 +126,14 @@ These are individual limits. Indexes, allocator overhead, worker stacks, snapsho
 
 ## Verify
 
-From the project root, the standard checks need Zig and Python 3. The Linux runtime tests generate their own small packages and execute local fixtures in temporary directories.
+Run the standard checks from the project root with Zig and Python 3.
 
 ```sh
 zig build test
 python3 tests/check.py --mode both
 ```
+
+On Linux, seven tests generate small Lambda packages and exercise `provided.*` bootstraps in temporary directories. On macOS and other non-Linux hosts, the suite skips those tests. Lambda API, echo, archive validation and access checks still run.
 
 To run both AWS SDK suites, add Go 1.26.4 and Python with boto3. These checks run entirely against Region 127 on loopback. The Go SDK dependencies are pinned in [a test-only module](tests/go-sdk/go.mod).
 
