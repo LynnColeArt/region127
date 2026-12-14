@@ -1,6 +1,6 @@
 # Functional coverage
 
-The reference is the [Flocigo executable at `2eb62ee`](https://github.com/LynnColeArt/flocigo/blob/2eb62ee5a431f1f70d9e396943ccca71ad84b13b/cmd/floci/main.go). Its router mounts eight services. We compare observable behavior against that binary and separately test the Zig library and SDK extensions. Floci Java supplies a performance comparison for overlapping features. Its wider service catalog is outside this port.
+The reference is the [Flocigo](https://github.com/LynnColeArt/flocigo) executable built from local revision `2eb62ee`. See the [reference checkout requirements](README.md#compare-with-flocigo). Its router mounts eight services. We compare observable behavior against that binary and separately test the Zig library and SDK extensions. Floci Java supplies a performance comparison for overlapping features. Its wider service catalog is outside this port.
 
 ## Shared HTTP contract
 

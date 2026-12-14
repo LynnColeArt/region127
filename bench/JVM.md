@@ -2,7 +2,7 @@
 
 December 13, 2026 on Linux x86-64, AMD Ryzen 5 5600X, six cores and twelve hardware threads.
 
-This first series used [Flocigo `2eb62ee`](https://github.com/LynnColeArt/flocigo/tree/2eb62ee5a431f1f70d9e396943ccca71ad84b13b), [Floci `27d72f1`](https://github.com/floci-io/floci/tree/27d72f119c377bf716e0bcae5c0bdf304236737d) and the pre-rename build of Region 127 at `b4d7d22296764ebf1d6c92a4d26738bb2b39a574`. It predates the additional native Java comparison in the [main report](../BENCHMARKS.md).
+This first series used [Flocigo](https://github.com/LynnColeArt/flocigo) at [local revision `2eb62ee`](../README.md#compare-with-flocigo), [Floci `27d72f1`](https://github.com/floci-io/floci/tree/27d72f119c377bf716e0bcae5c0bdf304236737d) and the pre-rename build of Region 127 at `b4d7d22296764ebf1d6c92a4d26738bb2b39a574`. It predates the additional native Java comparison in the [main report](../BENCHMARKS.md).
 
 **Zig led Go in 26 of 26 median throughput comparisons and Java in 23 of 24.** The eight-client DynamoDB query was the exception. Java delivered 15,254 operations/s and Zig 14,737. The rankings varied across rounds. Zig led Go in all six rounds for nine cases and Java in all six for 22. A difference of a few percent is a weak signal on this shared host.
 

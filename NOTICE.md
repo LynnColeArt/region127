@@ -1,6 +1,6 @@
 # Upstream attribution
 
-Region 127 ports [Flocigo](https://github.com/LynnColeArt/flocigo/tree/2eb62ee5a431f1f70d9e396943ccca71ad84b13b), including the error catalog and DynamoDB reserved words. Its [README](https://github.com/LynnColeArt/flocigo/blob/2eb62ee5a431f1f70d9e396943ccca71ad84b13b/README.md#license) credits [Floci](https://github.com/floci-io/floci/tree/27d72f119c377bf716e0bcae5c0bdf304236737d). The upstream notice follows.
+Region 127 ports [Flocigo](https://github.com/LynnColeArt/flocigo) at local revision `2eb62ee`, including the error catalog and DynamoDB reserved words. Its [README](https://github.com/LynnColeArt/flocigo/blob/08020a915673d34e0450c30f992b0ca36d294f0e/README.md#license) credits [Floci](https://github.com/floci-io/floci/tree/27d72f119c377bf716e0bcae5c0bdf304236737d). The upstream notice follows.
 
 MIT License
 

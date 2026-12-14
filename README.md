@@ -2,7 +2,7 @@
 
 *We have AWS at home.*
 
-Your nearest AWS region is `127.0.0.1`. Region 127 runs as a local HTTP server or an embedded Zig library. It ports the eight HTTP services in [Flocigo](https://github.com/LynnColeArt/flocigo/tree/2eb62ee5a431f1f70d9e396943ccca71ad84b13b) to Zig 0.16.0. The server builds from the Zig standard library alone. Development and verification use Linux x86-64.
+Your nearest AWS region is `127.0.0.1`. Region 127 runs as a local HTTP server or an embedded Zig library. It ports the eight HTTP services in [Flocigo](https://github.com/LynnColeArt/flocigo) to Zig 0.16.0. The server builds from the Zig standard library alone. Development and verification use Linux x86-64.
 
 See [functional coverage](PARITY.md) for the operation list and deliberate differences. The [benchmark report](BENCHMARKS.md) and [offline explorer](bench/explorer.html) compare Zig, Go, the JVM and native Java. The [memory results](MEMORY.md) cover storage reuse, lifetime tests and external instrumentation.
 
@@ -133,14 +133,20 @@ zig build test
 python3 tests/check.py --mode both
 ```
 
-For live comparison and both AWS SDK suites, use a Flocigo checkout, Git, tar, Go 1.26.4 and Python with boto3. The Go SDK dependencies are pinned in [a test-only module](tests/go-sdk/go.mod).
+To run both AWS SDK suites, add Go 1.26.4 and Python with boto3. These checks run entirely against Region 127 on loopback. The Go SDK dependencies are pinned in [a test-only module](tests/go-sdk/go.mod).
 
 ```sh
 python3 -m venv /tmp/region127-sdk
 /tmp/region127-sdk/bin/python -m pip install boto3==1.44.23
-/tmp/region127-sdk/bin/python tests/check.py --mode both --go ../flocigo --sdk --go-sdk
+/tmp/region127-sdk/bin/python tests/check.py --mode both --sdk --go-sdk
 ```
+
+### Compare with Flocigo
+
+The [full comparison](PARITY.md) used local Flocigo revision `2eb62ee`. It adds DynamoDB snapshot persistence and EventBridge fixes to [the public revision `08020a9`](https://github.com/LynnColeArt/flocigo/tree/08020a915673d34e0450c30f992b0ca36d294f0e). The public revision alone cannot produce the DynamoDB snapshots required by the migration tests. If you have the reference checkout, Git and tar, add `--go ../flocigo` to the command above.
 
 The three optional switches work independently. `--go` builds the committed Go revision in a temporary directory, runs its tests, checks both servers against the [same fixtures](tests/parity.py) and verifies migration. A [second suite](tests/edge_cases.py) compares individual requests and requires specific answers from each build for known differences. The runner also generates Go fixtures for the embedded error catalog and a separate SigV4 library test. Both checks need the Go checkout. The SDK tests use local fixture credentials. See [testing results and boundaries](PARITY.md) before relying on a particular service.
 
 For performance measurements, follow [the reproduction instructions](BENCHMARKS.md#reproduce). The benchmark builds committed copies of all three projects and checks each measured workload.
+
+See [upstream attribution](NOTICE.md) for the Flocigo and Floci credits.

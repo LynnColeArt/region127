@@ -80,7 +80,7 @@ Measurements were taken on December 13, 2026 on a shared Linux 7.0.0-44-generic 
 | Server | Source | Build |
 | --- | --- | --- |
 | Region 127 | `e77f7de66faff3bde40336485cae5852b3cb3461` | Zig 0.16.0 ReleaseSafe, stripped, host CPU |
-| Flocigo | [`2eb62ee`](https://github.com/LynnColeArt/flocigo/tree/2eb62ee5a431f1f70d9e396943ccca71ad84b13b) | Go 1.26.4, `CGO_ENABLED=0`, `GOAMD64=v1`, `-trimpath -ldflags="-s -w"` |
+| [Flocigo](https://github.com/LynnColeArt/flocigo) | [Local revision](README.md#compare-with-flocigo) `2eb62ee` | Go 1.26.4, `CGO_ENABLED=0`, `GOAMD64=v1`, `-trimpath -ldflags="-s -w"` |
 | Floci JVM | [`27d72f1`](https://github.com/floci-io/floci/tree/27d72f119c377bf716e0bcae5c0bdf304236737d), 1.5.18 | Maven wrapper, Quarkus application, Temurin 26.0.2.1+1 |
 | Floci native | Same Java source | Mandrel 24.2.2.0-Final, OpenJDK 24.0.2+12, `-march=x86-64-v2` |
 
