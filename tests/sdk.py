@@ -13,7 +13,7 @@ class SDK(Case):
         # Exercise an independent signer for all eight services. The mixed
         # protocol test also uses intentionally unsigned Query requests.
         flags = [] if self._testMethodName == "test_sqs_protocol_interop" else ["-verify-signatures"]
-        env = dict(FLOCIZIG_ACCESS_KEY_ID="fixture", FLOCIZIG_SECRET_ACCESS_KEY="fixture")
+        env = dict(REGION127_ACCESS_KEY_ID="fixture", REGION127_SECRET_ACCESS_KEY="fixture")
         self.server = self.enterContext(Server(persistent=True, flags=flags, env=env))
 
     def client(self, service, signature=None):
@@ -36,6 +36,17 @@ class SDK(Case):
         self.assertEqual(s3.get_object(**key, Range="bytes=1-")["Body"].read(), b"bc")
         s3.delete_objects(Bucket="samples", Delete={"Objects": [{"Key": key["Key"]}]})
         s3.delete_bucket(Bucket="samples")
+
+    def test_fixture_prefixes(self):
+        new = self.server.env
+        old = dict(FLOCIZIG_ACCESS_KEY_ID="fixture", FLOCIZIG_SECRET_ACCESS_KEY="fixture")
+        for env in (old, dict(new, FLOCIZIG_ACCESS_KEY_ID="unused", FLOCIZIG_SECRET_ACCESS_KEY="unused")):
+            with self.subTest(keys=sorted(env)):
+                self.server.stop()
+                self.server.env = env
+                self.server.start()
+                self.request("GET", "/", status=403)
+                self.assertEqual(self.client("s3").list_buckets()["Buckets"], [])
 
     def test_presigned(self):
         self.request("GET", "/", status=403)

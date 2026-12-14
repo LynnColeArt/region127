@@ -12,7 +12,7 @@ import urllib.parse
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT = ROOT / "zig-out/bin/flocizig"
+DEFAULT = ROOT / "zig-out/bin/region127"
 TARGETS = dict(ddb="DynamoDB_20120810", eventbridge="AWSEvents", kinesis="Kinesis_20131202",
                sfn="AWSStepFunctions", s3vectors="S3Vectors")
 
@@ -43,9 +43,13 @@ class Server:
             self.port = s.getsockname()[1]
         self.host = f"127.0.0.1:{self.port}"
         self.log = tempfile.TemporaryFile()
+        env = os.environ.copy()
+        for prefix in ("REGION127_", "FLOCIZIG_"):
+            env.pop(prefix + "ACCESS_KEY_ID", None)
+            env.pop(prefix + "SECRET_ACCESS_KEY", None)
         self.proc = subprocess.Popen([self.exe, "-addr", self.host, *self.flags],
                                      cwd=self.tmp.name, stdout=self.log, stderr=self.log,
-                                     env={**os.environ, "AWS_REGION": "", "AWS_DEFAULT_REGION": "",
+                                     env={**env, "AWS_REGION": "", "AWS_DEFAULT_REGION": "",
                                           "FLOCI_REGION": "", **self.env, "TMPDIR": self.tmp.name})
         for _ in range(300):
             self.check()

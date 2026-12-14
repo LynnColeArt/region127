@@ -1,8 +1,8 @@
 const std = @import("std");
-const floci = @import("flocizig");
+const region127 = @import("region127");
 
 pub fn main(init: std.process.Init) !void {
-    var app = try floci.Emulator.init(init.io, .{});
+    var app = try region127.Emulator.init(init.io, .{});
     defer app.deinit();
     var arena = std.heap.ArenaAllocator.init(init.gpa);
     defer arena.deinit();

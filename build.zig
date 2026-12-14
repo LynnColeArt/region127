@@ -2,26 +2,26 @@ const std = @import("std");
 pub fn build(b: *std.Build) void {
     const opt = b.standardOptimizeOption(.{});
     const target = b.standardTargetOptions(.{});
-    const module = b.addModule("flocizig", .{
+    const module = b.addModule("region127", .{
         .root_source_file = b.path("src/root.zig"),
         .target = target,
         .optimize = opt,
     });
-    const exe = b.addExecutable(.{ .name = "flocizig", .root_module = b.createModule(.{
+    const exe = b.addExecutable(.{ .name = "region127", .root_module = b.createModule(.{
         .root_source_file = b.path("src/main.zig"),
         .target = target,
         .optimize = opt,
         .strip = opt != .Debug,
     }) });
     b.installArtifact(exe);
-    const example = b.addExecutable(.{ .name = "flocizig-example", .root_module = b.createModule(.{
+    const example = b.addExecutable(.{ .name = "region127-example", .root_module = b.createModule(.{
         .root_source_file = b.path("examples/embedded.zig"),
         .target = target,
         .optimize = opt,
-        .imports = &.{.{ .name = "flocizig", .module = module }},
+        .imports = &.{.{ .name = "region127", .module = module }},
     }) });
     b.step("example", "Run the embedded S3 example").dependOn(&b.addRunArtifact(example).step);
-    const importer = b.addExecutable(.{ .name = "flocizig-import-go", .root_module = b.createModule(.{
+    const importer = b.addExecutable(.{ .name = "region127-import-go", .root_module = b.createModule(.{
         .root_source_file = b.path("src/import_go.zig"),
         .target = target,
         .optimize = opt,
@@ -35,7 +35,7 @@ pub fn build(b: *std.Build) void {
     const run_tests = b.addRunArtifact(tests);
     if (b.option([]const u8, "error-cases", "Error fixtures from Flocigo's internal/errmap")) |path| {
         run_tests.addFileInput(.{ .cwd_relative = path });
-        run_tests.setEnvironmentVariable("FLOCIZIG_ERROR_CASES", path);
+        run_tests.setEnvironmentVariable("REGION127_ERROR_CASES", path);
     }
     b.step("test", "Run unit tests").dependOn(&run_tests.step);
 }

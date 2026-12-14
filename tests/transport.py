@@ -20,20 +20,40 @@ class Listener(unittest.TestCase):
 
     def test_help_and_options(self):
         help_text = subprocess.check_output([self.program, "--help"], stderr=subprocess.STDOUT, timeout=5)
+        self.assertIn(b"Usage: region127 [serve] [options]", help_text)
         self.assertIn(b"host access", help_text)
+        self.assertEqual(help_text, subprocess.check_output([self.program, "serve", "--help"],
+                                                            stderr=subprocess.STDOUT, timeout=5))
+        result = subprocess.run([self.program, "serve", "serve"], capture_output=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
         for option, value in (("-addr", "0.0.0.0:0"), ("-addr", "127.0.0.1:65536"),
                               ("-io-timeout-ms", "99"), ("-io-timeout-ms", "300001")):
             with self.subTest(option=option, value=value):
                 result = subprocess.run([self.program, option, value], capture_output=True, timeout=5)
                 self.assertNotEqual(result.returncode, 0)
 
+    def test_invalid_fixture_pairs(self):
+        for env, error in [
+            ({"REGION127_ACCESS_KEY_ID": "new", "FLOCIZIG_SECRET_ACCESS_KEY": "old"}, "IncompleteFixtureCredentials"),
+            ({"REGION127_SECRET_ACCESS_KEY": "new", "FLOCIZIG_ACCESS_KEY_ID": "old",
+              "FLOCIZIG_SECRET_ACCESS_KEY": "old"}, "IncompleteFixtureCredentials"),
+            ({"REGION127_ACCESS_KEY_ID": "", "REGION127_SECRET_ACCESS_KEY": "new"}, "InvalidFixtureCredentials"),
+        ]:
+            with self.subTest(keys=sorted(env)):
+                result = subprocess.run([self.program, "serve", "-addr", "127.0.0.1:0", "-verify-signatures"],
+                                        capture_output=True, timeout=5, env=env)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(error.encode(), result.stderr)
+
     def test_ephemeral_port(self):
-        with subprocess.Popen([self.program, "-addr", "127.0.0.1:0"], stderr=subprocess.PIPE) as proc:
+        with subprocess.Popen([self.program, "serve", "-addr", "127.0.0.1:0"], stderr=subprocess.PIPE) as proc:
             try:
                 with selectors.DefaultSelector() as selector:
                     selector.register(proc.stderr, selectors.EVENT_READ)
                     self.assertTrue(selector.select(5))
-                address = proc.stderr.readline().decode().strip().split()[-1]
+                line = proc.stderr.readline().decode().strip()
+                self.assertTrue(line.startswith("region127 listening on "), line)
+                address = line.split()[-1]
                 self.assertRegex(address, r"^127\.0\.0\.1:[1-9][0-9]*$")
                 with closing(http.client.HTTPConnection(address, timeout=3)) as conn:
                     conn.request("PUT", "/example")

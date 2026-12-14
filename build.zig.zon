@@ -1,6 +1,6 @@
 .{
-    .name = .flocizig,
-    .fingerprint = 0x602191ccdf878c02,
+    .name = .region127,
+    .fingerprint = 0x714263aedf878c02,
     .version = "0.1.0",
     .minimum_zig_version = "0.16.0",
     .dependencies = .{},

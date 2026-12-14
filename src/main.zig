@@ -172,6 +172,22 @@ fn regionFromEnv(init: std.process.Init, primary: S, fallback: S) S {
     return "us-east-1";
 }
 
+fn fixtureCredentials(init: std.process.Init) !signing.Credentials {
+    // A partial configuration must never pick up the other key from a
+    // different prefix, or silently fall back to the default fixture.
+    inline for (.{ "REGION127_", "FLOCIZIG_" }) |prefix| {
+        const user = init.environ_map.get(prefix ++ "ACCESS_KEY_ID");
+        const secret = init.environ_map.get(prefix ++ "SECRET_ACCESS_KEY");
+        if (user != null or secret != null) {
+            const id = user orelse return error.IncompleteFixtureCredentials;
+            const key = secret orelse return error.IncompleteFixtureCredentials;
+            if (id.len == 0 or key.len == 0) return error.InvalidFixtureCredentials;
+            return .{ .access_key = id, .secret = key };
+        }
+    }
+    return .{ .access_key = "test", .secret = "test" };
+}
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const args = try init.minimal.args.toSlice(init.arena.allocator());
@@ -180,15 +196,17 @@ pub fn main(init: std.process.Init) !void {
     var data_dir: ?S = null;
     var runtime_dir: ?S = null;
     var credentials: ?signing.Credentials = null;
-    var i: usize = 1;
+    var i: usize = if (args.len > 1 and eq(args[1], "serve")) 2 else 1;
     while (i < args.len) : (i += 1) {
         if (eq(args[i], "--help") or eq(args[i], "-h") or eq(args[i], "-help")) {
             std.debug.print(
-                \\Usage: flocizig [options]
+                \\Region 127 | Local AWS emulator
+                \\Usage: region127 [serve] [options]
                 \\  -addr 127.0.0.1:PORT     Listen on loopback (default 9000, 0 chooses a free port)
                 \\  -data-dir PATH           Save DynamoDB tables and EventBridge buses and rules
                 \\  -io-timeout-ms N         Socket timeout in milliseconds (100 to 300000, default 15000)
                 \\  -verify-signatures       Check fixture signatures (default credentials test/test)
+                \\                           Set REGION127_ACCESS_KEY_ID and REGION127_SECRET_ACCESS_KEY together.
                 \\  -allow-local-runtimes    Run trusted provided.* Lambda programs as your user on Linux
                 \\                           Uploaded code has host access. Enable only for trusted clients.
                 \\
@@ -196,11 +214,7 @@ pub fn main(init: std.process.Init) !void {
             return;
         }
         if (eq(args[i], "-verify-signatures")) {
-            const user = init.environ_map.get("FLOCIZIG_ACCESS_KEY_ID");
-            const secret = init.environ_map.get("FLOCIZIG_SECRET_ACCESS_KEY");
-            if ((user == null) != (secret == null)) return error.IncompleteFixtureCredentials;
-            if (user != null and (user.?.len == 0 or secret.?.len == 0)) return error.InvalidFixtureCredentials;
-            credentials = .{ .access_key = user orelse "test", .secret = secret orelse "test" };
+            credentials = try fixtureCredentials(init);
             continue;
         }
         if (eq(args[i], "-allow-local-runtimes")) {
@@ -240,7 +254,7 @@ pub fn main(init: std.process.Init) !void {
     var group: Io.Group = .init;
     defer group.cancel(io);
     try group.concurrent(io, Pool.monitor, .{ &pool, io });
-    std.debug.print("flocizig listening on 127.0.0.1:{d}\n", .{port});
+    std.debug.print("region127 listening on 127.0.0.1:{d}\n", .{port});
     while (true) {
         const stream = try server.accept(io);
         const entry = pool.acquire(io, stream);

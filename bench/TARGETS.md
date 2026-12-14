@@ -22,17 +22,17 @@ The [main comparison](../BENCHMARKS.md) uses each project's default CPU target o
 | Zig v2 | Zig 0.16.0 ReleaseSafe with `-Dcpu=x86_64_v2` | `42528830c3347d1c982ccc795d2ccd6b2ca16d199eec535c178af77bb41e296d` |
 | Go v2 | Go 1.26.4 with `GOAMD64=v2` | `a2d36deb8fccc2e10b4d365f29a79253ac2737adb4ac6e1f713e519a2c98c3b3` |
 
-The server code and load driver were unchanged from the main series. The archived [Flocizig](../README.md) source used revision `cfb734b571d1a013aad1923afd4c9547532d6ea5`, which added checkpointing to the benchmark tools. Flocigo was built from `2eb62ee5a431f1f70d9e396943ccca71ad84b13b`. Both v2 executables also passed the [paired HTTP checks](../PARITY.md) with the same 2,049 matches and 18 deliberate DynamoDB differences. All 43 Zig tests passed on the v2 target.
+The server code and load driver were unchanged from the main series. The archived [Region 127](../README.md) source predates the rename. We used revision `cfb734b571d1a013aad1923afd4c9547532d6ea5`, which added checkpointing to the benchmark tools. Flocigo was built from `2eb62ee5a431f1f70d9e396943ccca71ad84b13b`. Both v2 executables also passed the [paired HTTP checks](../PARITY.md) with the same 2,049 matches and 18 deliberate DynamoDB differences. All 43 Zig tests passed on the v2 target.
 
 The [runner](targets.py) used the same schedules, client code, loopback connections, workload checks, warmup and case sizes as the [four-way comparison](../BENCHMARKS.md#what-the-workloads-measure). Each variant occupied each process position twice. This time all four servers supported S3 Vectors. Unrelated work continued on the host. Matching the instruction set leaves differences in implementation, compiler optimizations and runtime CPU dispatch.
 
 ## Reproduce
 
-On an x86-64-v2 capable Linux machine, keep Flocigo in the sibling directory or set `FLOCIGO` to its repository path. Run from the Flocizig project root.
+On an x86-64-v2 capable Linux machine, keep Flocigo in the sibling directory or set `FLOCIGO` to its repository path. Run from the Region 127 project root.
 
 ```sh
-COUNT=12000 ROUNDS=8 bench/targets.sh > /tmp/flocizig-targets.csv
-python3 bench/targets.py /tmp/flocizig-targets.csv --rounds 8
+COUNT=12000 ROUNDS=8 bench/targets.sh > /tmp/region127-targets.csv
+python3 bench/targets.py /tmp/region127-targets.csv --rounds 8
 ```
 
 Set `BENCH_STATE` to a new directory for [resumable measurements](../BENCHMARKS.md#resume-an-interrupted-benchmark). Recompute the tables below with `python3 bench/targets.py bench/results-targets.csv --rounds 8`.

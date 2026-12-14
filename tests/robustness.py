@@ -16,6 +16,28 @@ KEY = {"id": {"S": "row"}}
 
 
 class Robustness(unittest.TestCase):
+    def test_legacy_snapshot_uses_one_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            flags = ["-data-dir", directory]
+            current = Path(directory) / "region127-v1.json"
+            legacy = Path(directory) / "flocizig-v1.json"
+            with Server(flags=flags) as s:
+                s.api("ddb", "CreateTable", TABLE)
+            current.rename(legacy)
+            with Server(flags=flags) as s:
+                self.assertEqual(s.api("ddb", "ListTables")["TableNames"], ["users"])
+                s.api("ddb", "PutItem", dict(TableName="users", Item=KEY))
+            self.assertFalse(current.exists())
+            with Server(flags=flags) as s:
+                self.assertEqual(s.api("ddb", "GetItem", dict(TableName="users", Key=KEY))["Item"], KEY)
+            original = legacy.read_bytes()
+            current.write_bytes(b"{}")
+            result = subprocess.run([s.exe, "-addr", "127.0.0.1:0", *flags], capture_output=True, timeout=5)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"AmbiguousSnapshots", result.stderr)
+            self.assertEqual(legacy.read_bytes(), original)
+            self.assertEqual(current.read_bytes(), b"{}")
+
     def test_shape_boundaries(self):
         with Server() as s:
             body = b'{"unknown":[' + b'0,' * 262144 + b'0]}'
@@ -32,7 +54,7 @@ class Robustness(unittest.TestCase):
 
     def test_corrupt_snapshot_stays_untouched(self):
         with tempfile.TemporaryDirectory() as directory, Server() as s:
-            path = Path(directory) / "flocizig-v1.json"
+            path = Path(directory) / "region127-v1.json"
             for invalid in (b"{", b"[]", b'{"item/table/key":"{}"', b'{"bucket/hello":"{}"}',
                             b'{"ddb/table":"[]"}', b'{"schema/table":"false"}',
                             b'{"ddb_tags/table//arn":"{\\"k\\":1}"}', b'{"item/table/abc":"{\\"id\\":{\\"S\\":[]}}"}'):

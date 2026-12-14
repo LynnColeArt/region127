@@ -20,8 +20,8 @@ type requestTemplate struct {
 	Method, Service, Path, Query, Body string
 }
 
-func TestFlocizigSignatures(t *testing.T) {
-	out, err := os.Create(os.Getenv("FLOCIZIG_SIGNATURE_CASES"))
+func TestRegion127Signatures(t *testing.T) {
+	out, err := os.Create(os.Getenv("REGION127_SIGNATURE_CASES"))
 	if err != nil {
 		t.Fatal(err)
 	}

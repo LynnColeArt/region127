@@ -172,8 +172,10 @@ pub fn main(init: std.process.Init) !void {
     const io = init.io;
     const a = init.arena.allocator();
     const args = try init.minimal.args.toSlice(a);
+    const help = args.len == 2 and (c.eq(args[1], "--help") or c.eq(args[1], "-h") or c.eq(args[1], "-help"));
     if (args.len != 3 or args[1].len == 0 or args[2].len == 0) {
-        std.debug.print("Usage: flocizig-import-go GO_DATA_DIR NEW_ZIG_DATA_DIR\n", .{});
+        std.debug.print("Usage: region127-import-go GO_DATA_DIR NEW_ZIG_DATA_DIR\n", .{});
+        if (help) return;
         return error.InvalidArguments;
     }
     var db = Store{};
@@ -184,7 +186,7 @@ pub fn main(init: std.process.Init) !void {
     if (!tables and !buses) return error.NoFlocigoSnapshots;
     if (db.get("bus/default") == null) _ = try events.create(&db, a, io, "default");
     try Io.Dir.cwd().createDirPath(io, args[2]);
-    const destination = try c.join(a, &.{ args[2], Store.snapshot_name });
+    const destination = try Store.snapshotPath(a, io, args[2]);
     try db.publishNew(io, destination);
     std.debug.print("Imported {d} tables, {d} items, {d} buses and {d} rules into {s}\n", .{ stats.tables, stats.items, stats.buses, stats.rules, destination });
 }

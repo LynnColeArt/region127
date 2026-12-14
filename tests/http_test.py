@@ -15,7 +15,7 @@ import unittest
 import urllib.parse
 import xml.etree.ElementTree as ET
 
-server = Path(os.getenv("SERVER", "zig-out/bin/flocizig")).resolve()
+server = Path(os.getenv("SERVER", "zig-out/bin/region127")).resolve()
 
 
 def setUpModule():

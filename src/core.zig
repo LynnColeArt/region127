@@ -92,7 +92,24 @@ pub const Store = struct {
     snapshot: ?S = null,
     dirty: bool = false,
     journal: ?Journal = null,
-    pub const snapshot_name = "flocizig-v1.json";
+
+    // Keep an existing v1 store writable under its original filename. Both
+    // the server and the offline importer must agree on a single destination.
+    pub fn snapshotPath(a: A, io: Io, dir: S) !S {
+        const current = "region127-v1.json";
+        const legacy = "flocizig-v1.json";
+        const folder = try Io.Dir.cwd().openDir(io, dir, .{});
+        defer folder.close(io);
+        folder.access(io, legacy, .{}) catch |err| switch (err) {
+            error.FileNotFound => return join(a, &.{ dir, current }),
+            else => return err,
+        };
+        folder.access(io, current, .{}) catch |err| switch (err) {
+            error.FileNotFound => return join(a, &.{ dir, legacy }),
+            else => return err,
+        };
+        return error.AmbiguousSnapshots;
+    }
 
     // Writers retain ownership of the displaced entries until the entire
     // request (including an optional atomic snapshot) has succeeded. No

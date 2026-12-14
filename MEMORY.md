@@ -1,12 +1,12 @@
 # Memory and concurrency checks
 
-On December 13, 2026, the ReleaseSafe server finished 1,130,496 verified requests in one process with **5.40 MiB resident**. Every sample after a batch was between 5.34 and 5.55 MiB. These measurements describe a bounded, changing workload on Linux x86-64. Applications that keep adding data can use more memory.
+On December 13, 2026, before the rename to Region 127, the ReleaseSafe server finished 1,130,496 verified requests in one process with **5.40 MiB resident**. Every sample after a batch was between 5.34 and 5.55 MiB. These measurements describe a bounded, changing workload on Linux x86-64. Applications that keep adding data can use more memory.
 
 ## What changed
 
 The first stress run ended at 20.89 MiB even though the workload repeatedly replaced and deleted the same resources. I reproduced growth with concurrent S3 clients alternating object sizes over persistent connections. A diagnostic build retained 13 entries and 2,436 bytes of store data between batches, with the map capacity unchanged. The process kept more memory mapped. With fixed-size writes in isolation the same growth did not appear.
 
-Flocizig now uses [a checked allocator per emulator](src/root.zig) for the map and its retained keys, bodies, metadata and typed vector coordinates. All workers allocate and free stored data through that one allocator under the exclusive store lock. The per-emulator allocator stays at a stable address until the last stored entry is released. This replaces the global multi-threaded allocator for retained state. Brief scratch allocations and job storage have separate lifetimes. The ReleaseSafe executable grew by 4,736 bytes.
+Region 127 now uses [a checked allocator per emulator](src/root.zig) for the map and its retained keys, bodies, metadata and typed vector coordinates. All workers allocate and free stored data through that one allocator under the exclusive store lock. The per-emulator allocator stays at a stable address until the last stored entry is released. This replaces the global multi-threaded allocator for retained state. Brief scratch allocations and job storage have separate lifetimes. The ReleaseSafe executable grew by 4,736 bytes.
 
 [The stress client](tests/soak.py) starts a fresh server and uses eight workers. A batch opens new connections and runs 128 cycles per worker. Each cycle uses 23 requests across S3, DynamoDB, SQS, S3 Vectors, Kinesis, EventBridge, Lambda and Step Functions. The client checks the returned object bytes, documents, receipts, vector coordinates, records, rules, invocation results and completed execution output. Blob sizes rotate through 1, 16, 64 and 256 KiB. Each worker reuses resource names. The measurements exclude setup requests.
 
@@ -42,8 +42,8 @@ For ordinary tests and resource limits, see [the README](README.md#memory-and-fa
 
 ```sh
 zig build -Doptimize=ReleaseSafe
-python3 tests/soak.py > /tmp/flocizig-soak.csv
-python3 tests/soak.py --batches 48 > /tmp/flocizig-long.csv
+python3 tests/soak.py > /tmp/region127-soak.csv
+python3 tests/soak.py --batches 48 > /tmp/region127-long.csv
 python3 tests/memcheck.py --go ../flocigo --tool both
 ```
 

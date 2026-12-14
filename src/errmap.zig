@@ -221,7 +221,7 @@ fn checkGoCase(a: A, line: S) !void {
 
 test "render every error family against a fresh Go archive when supplied" {
     const t = std.testing;
-    const path = t.environ.getPosix("FLOCIZIG_ERROR_CASES") orelse return error.SkipZigTest;
+    const path = t.environ.getPosix("REGION127_ERROR_CASES") orelse return error.SkipZigTest;
     const bytes = try std.Io.Dir.cwd().readFileAlloc(t.io, path, t.allocator, .limited(2 * 1024 * 1024));
     defer t.allocator.free(bytes);
     var it = std.mem.tokenizeScalar(u8, bytes, '\n');

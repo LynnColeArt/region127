@@ -1,6 +1,8 @@
-# Flocizig, Flocigo and Floci benchmarks
+# Region 127, Flocigo and Floci benchmarks
 
-**Flocizig had the smallest artifact and the highest median throughput in every shared case on this machine.** The ReleaseSafe executable was 1.40 MiB, 85.3% smaller than the stripped Go executable. The JVM application was 82.53 MiB before adding a JDK. The native Java executable was 151.06 MiB. Both Java editions include many services outside the [Flocigo port](PARITY.md).
+The December 13, 2026 measurements predate the rename to Region 127. The results, file sizes and hashes describe the original binaries. The commands below use the current project name.
+
+**Region 127 had the smallest artifact and the highest median throughput in every shared case on this machine.** The ReleaseSafe executable was 1.40 MiB, 85.3% smaller than the stripped Go executable. The JVM application was 82.53 MiB before adding a JDK. The native Java executable was 151.06 MiB. Both Java editions include many services outside the [Flocigo port](PARITY.md).
 
 Across eight rounds, Zig led Go in **26 of 26** throughput medians and each Java build in **24 of 24**. The client checked each operation's result. Both Java builds returned HTTP 404 with `UnknownOperationException` for the vector bucket probe, so only Zig and Go ran the two S3 Vectors cases.
 
@@ -77,7 +79,7 @@ Measurements were taken on December 13, 2026 on a shared Linux 7.0.0-44-generic 
 
 | Server | Source | Build |
 | --- | --- | --- |
-| Flocizig | `e77f7de66faff3bde40336485cae5852b3cb3461` | Zig 0.16.0 ReleaseSafe, stripped, host CPU |
+| Region 127 | `e77f7de66faff3bde40336485cae5852b3cb3461` | Zig 0.16.0 ReleaseSafe, stripped, host CPU |
 | Flocigo | [`2eb62ee`](https://github.com/LynnColeArt/flocigo/tree/2eb62ee5a431f1f70d9e396943ccca71ad84b13b) | Go 1.26.4, `CGO_ENABLED=0`, `GOAMD64=v1`, `-trimpath -ldflags="-s -w"` |
 | Floci JVM | [`27d72f1`](https://github.com/floci-io/floci/tree/27d72f119c377bf716e0bcae5c0bdf304236737d), 1.5.18 | Maven wrapper, Quarkus application, Temurin 26.0.2.1+1 |
 | Floci native | Same Java source | Mandrel 24.2.2.0-Final, OpenJDK 24.0.2+12, `-march=x86-64-v2` |
@@ -132,7 +134,7 @@ Host utilization samples the change in `/proc/stat` over each driver's lifetime,
 
 ## Reproduce
 
-To verify the published results without rebuilding the servers, run these commands in Flocizig. The tests check that the tables, chart and offline data match the CSV files.
+To verify the recorded results without rebuilding the servers, run these commands from the Region 127 project root. The tests check that the tables, chart and offline data match the CSV files.
 
 ```sh
 python3 bench/test_bench.py
@@ -140,23 +142,23 @@ python3 bench/summary.py bench/results.csv 8
 python3 bench/targets.py bench/results-targets.csv --rounds 8
 ```
 
-For new measurements, run from Flocizig with the three repositories side by side. `FLOCIGO` and `FLOCI` can override the Go and Java paths. The benchmark uses `git archive` at each repository's HEAD. Commit local changes you want included before running it. Use a fresh output filename. Shell redirection creates it before validation finishes.
+For new measurements, run from the `region127` directory with the three repositories side by side. `FLOCIGO` and `FLOCI` can override the Go and Java paths. The benchmark uses `git archive` at each repository's HEAD. Commit local changes you want included before running it. Use a fresh output filename. Shell redirection creates it before validation finishes.
 
 For the three-way comparison, use Zig 0.16.0, Go 1.26.4, Python 3.12, Git, tar and a JDK capable of building Floci. Its Maven wrapper resolves the dependencies.
 
 ```sh
-COUNT=12000 ROUNDS=6 bench/compare.sh > /tmp/flocizig-three.csv
-python3 bench/summary.py /tmp/flocizig-three.csv 6
+COUNT=12000 ROUNDS=6 bench/compare.sh > /tmp/region127-three.csv
+python3 bench/summary.py /tmp/region127-three.csv 6
 ```
 
 For a four-way comparison, also install [Mandrel 24.2.2.0-Final](https://github.com/graalvm/mandrel/releases/tag/mandrel-24.2.2.0-Final) for Linux amd64. The native build script uses the [Floci release profile](https://github.com/floci-io/floci/blob/27d72f119c377bf716e0bcae5c0bdf304236737d/.github/workflows/release.yml), `-march=x86-64-v2` and limits for compiler parallelism and heap size. Set `JAVA_HOME` only for that build so the JVM comparison still uses the regular JDK. The output directory must be new. The comparison checks that its recorded source revision matches the Java checkout.
 
 ```sh
 JAVA_HOME=/path/to/mandrel-24 bench/build-native.sh /tmp/floci-native
-FLOCI_NATIVE_DIR=/tmp/floci-native COUNT=12000 ROUNDS=8 bench/compare.sh > /tmp/flocizig-four.csv
-python3 bench/summary.py /tmp/flocizig-four.csv 8
-python3 bench/chart.py /tmp/flocizig-four.csv 8 > /tmp/flocizig-four.svg
-python3 bench/explorer.py /tmp/flocizig-four.csv /tmp/flocizig-four.html --rounds 8
+FLOCI_NATIVE_DIR=/tmp/floci-native COUNT=12000 ROUNDS=8 bench/compare.sh > /tmp/region127-four.csv
+python3 bench/summary.py /tmp/region127-four.csv 8
+python3 bench/chart.py /tmp/region127-four.csv 8 > /tmp/region127-four.svg
+python3 bench/explorer.py /tmp/region127-four.csv /tmp/region127-four.html --rounds 8
 ```
 
 For a short functional check set `COUNT=128 ROUNDS=1`. The count must be a multiple of eight. The [runner](bench/run.py) reports build and progress information on standard error. The [summary script](bench/summary.py) rejects missing or duplicated trials, invalid request totals and inconsistent process measurements. Only a validated matrix goes to standard output.
@@ -168,14 +170,14 @@ Set `BENCH_STATE` to a new, private directory before starting either benchmark. 
 ```sh
 state=$(mktemp -d)/comparison
 BENCH_STATE="$state" FLOCI_NATIVE_DIR=/tmp/floci-native COUNT=12000 ROUNDS=8 \
-    bench/compare.sh > /tmp/flocizig-four.csv
+    bench/compare.sh > /tmp/region127-four.csv
 ```
 
 After an interruption during measurement, use the saved script and a fresh output file. The directory must remain in place. Keep the native build available at its original path.
 
 ```sh
-python3 "$state/zig/bench/checkpoint.py" "$state" > /tmp/flocizig-recovered.csv
-python3 bench/summary.py /tmp/flocizig-recovered.csv 8
+python3 "$state/zig/bench/checkpoint.py" "$state" > /tmp/region127-recovered.csv
+python3 bench/summary.py /tmp/region127-recovered.csv 8
 ```
 
-The [checkpoint reader](bench/checkpoint.py) verifies the driver, server artifacts, JVM version where applicable and run script. It rejects incomplete blocks, gaps and mismatched measurements. It starts a fresh server for the first unfinished process, keeps the original order and emits a CSV after all blocks validate. An already complete run can be exported again with the same command. For `bench/targets.sh`, use `python3 bench/targets.py /tmp/flocizig-recovered.csv --rounds 8` for the final readout.
+The [checkpoint reader](bench/checkpoint.py) verifies the driver, server artifacts, JVM version where applicable and run script. It rejects incomplete blocks, gaps and mismatched measurements. It starts a fresh server for the first unfinished process, keeps the original order and emits a CSV after all blocks validate. An already complete run can be exported again with the same command. For `bench/targets.sh`, use `python3 bench/targets.py /tmp/region127-recovered.csv --rounds 8` for the final readout.

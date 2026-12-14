@@ -1,6 +1,6 @@
 # Four-way baseline before the storage allocator change
 
-On December 13, 2026, we ran the eight-round [four-way benchmark](../BENCHMARKS.md) with Flocizig `ed8dc696278fad9a97e2c42cc58725ec748ed8b3`, Flocigo `2eb62ee` and Floci `27d72f1`. This version used Zig's global `smp_allocator` for retained store entries. The [memory tests](../MEMORY.md) led to a change after this run. The [original measurements](results-before-allocator.csv) are archived separately from the final build's measurements. All 800 timing rows passed validation, including 9,600,000 operations and 11,136,000 timed HTTP requests.
+On December 13, 2026, we ran the eight-round [four-way benchmark](../BENCHMARKS.md) with the pre-rename build of Region 127 at `ed8dc696278fad9a97e2c42cc58725ec748ed8b3`, Flocigo `2eb62ee` and Floci `27d72f1`. This version used Zig's global `smp_allocator` for retained store entries. The [memory tests](../MEMORY.md) led to a change after this run. The [original measurements](results-before-allocator.csv) are archived separately from the final build's measurements. All 800 timing rows passed validation, including 9,600,000 operations and 11,136,000 timed HTTP requests.
 
 | Build | Bytes | MiB | First successful request | Initial RSS | Final RSS | Peak RSS | Host busy range |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

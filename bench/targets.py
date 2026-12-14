@@ -20,7 +20,7 @@ def measure(args):
     for name in BUILDS:
         path = directory / name
         if name.startswith("zig"):
-            path = path / "bin/flocizig"
+            path = path / "bin/region127"
         setattr(args, name.replace("-", "_"), path)
         sizes[name] = path.stat().st_size
     with args.csv.open("x") as handle:

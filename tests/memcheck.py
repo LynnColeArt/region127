@@ -19,12 +19,12 @@ def main():
     if args.tool != "tsan" and not valgrind:
         parser.error("install Valgrind or add its bin directory to PATH")
     env = os.environ.copy()
-    env.pop("FLOCIZIG_ERROR_CASES", None)
+    env.pop("REGION127_ERROR_CASES", None)
     with tempfile.TemporaryDirectory() as d:
         work = Path(d)
         if args.go:
             build_go(args.go.resolve(), work)
-            env["FLOCIZIG_ERROR_CASES"] = str(work / "error-cases.ndjson")
+            env["REGION127_ERROR_CASES"] = str(work / "error-cases.ndjson")
         # Only the instrumented executables link libc. This makes the
         # backing allocations visible to the external memory checkers.
         build = ("zig", "test", "src/main.zig", "-ODebug", "-fllvm", "-lc", "-j3", "--test-no-exec")
@@ -45,7 +45,7 @@ def main():
             threaded = {**env, "TSAN_OPTIONS": "halt_on_error=1"}
             run(*build, "-fsanitize-thread", f"-femit-bin={binary}")
             run(binary, env=threaded)
-            server = work / "flocizig-tsan"
+            server = work / "region127-tsan"
             run("zig", "build-exe", "src/main.zig", "-fllvm", "-fsanitize-thread", "-j3", "-ODebug",
                 "-lc", f"-femit-bin={server}")
             run(sys.executable, "tests/soak.py", "--server", server, "--clients", "8", "--batches", "3",

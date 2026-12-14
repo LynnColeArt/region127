@@ -37,7 +37,7 @@ func require(t *testing.T, err error) {
 
 func config(t *testing.T, route string) aws.Config {
 	t.Helper()
-	addr := os.Getenv("FLOCIZIG_TEST_ADDRESS")
+	addr := os.Getenv("REGION127_TEST_ADDRESS")
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil || host != "127.0.0.1" {
 		t.Fatal("run with python3 tests/go_sdk.py")

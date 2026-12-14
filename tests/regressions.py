@@ -40,7 +40,7 @@ class Regressions(Case):
 
     def test_failed_snapshot_rolls_back(self):
         self.service = "eventbridge"
-        target = Path(self.server.tmp.name) / "flocizig-v1.json"
+        target = Path(self.server.tmp.name) / "region127-v1.json"
         target.mkdir()
         self.request("POST", "/eventbridge/", b'{"Name":"failed"}',
                      {"X-Amz-Target": "AWSEvents.CreateEventBus"}, 500)
@@ -269,7 +269,7 @@ class LambdaSafety(Case):
             server.request("GET", path, status=404)
             self.assertFalse(result.done(), "the process held the store mutex while running")
             self.assertEqual(result.result()[1], b"fixturestill running")
-        self.assertFalse(list(temp.glob("flocizig-*")))
+        self.assertFalse(list(temp.glob("region127-*")))
         done = temp / "done"
         create(server, function("asyncFn", package('sleep 0.15\ncat > "$OUTPUT"'), runtime="provided.al2",
                                 Environment={"Variables": {"OUTPUT": str(done)}}))
@@ -278,10 +278,10 @@ class LambdaSafety(Case):
         server.request("DELETE", path, status=204)
         self.assertEqual(poll_file(done), "event")
         for _ in range(100):
-            if not list(temp.glob("flocizig-*")):
+            if not list(temp.glob("region127-*")):
                 break
             time.sleep(.01)
-        self.assertFalse(list(temp.glob("flocizig-*")))
+        self.assertFalse(list(temp.glob("region127-*")))
 
     def test_early_pipe_close_cannot_bypass_timeout(self):
         from test_lambda import function, package, create, BASE
@@ -291,4 +291,4 @@ class LambdaSafety(Case):
         create(server, function("sleep", package(script), runtime="provided.al2", Timeout=1))
         h, _ = server.request("POST", BASE + "/sleep/invocations", b"", timeout=3)
         self.assertEqual(h.getheader("x-amz-function-error"), "TimeoutError")
-        self.assertFalse(list(Path(server.tmp.name).glob("flocizig-*")))
+        self.assertFalse(list(Path(server.tmp.name).glob("region127-*")))

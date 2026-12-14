@@ -33,11 +33,11 @@ def render(rows, rounds):
     high = max(1, math.ceil(math.log2(max(p[2] for p in points.values()))))
     print(f'<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="{height}" viewBox="0 0 1280 {height}" '
           'role="img" aria-labelledby="title desc" font-family="DejaVu Sans, sans-serif">')
-    print('<title id="title">Flocizig throughput relative to Flocigo and Floci</title>')
+    print('<title id="title">Region 127 throughput relative to Flocigo and Floci</title>')
     print('<desc id="desc">A log scale shows ratios of median throughput and the range of paired trials. '
           'Values above one favor Zig. The accompanying report gives the numerical results.</desc>')
     print('<rect width="1280" height="100%" fill="#ffffff"/>')
-    text(30, 44, "Flocizig throughput relative to Go and Java", 28, bold=True)
+    text(30, 44, "Region 127 throughput vs. Go and Java", 28, bold=True)
     text(30, 75, "Values above 1× favor Zig. The horizontal axis doubles at each tick.", 17)
     for i, name in enumerate(others):
         x = 1280 - (len(others) - i) * 182

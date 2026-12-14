@@ -107,7 +107,7 @@ pub fn execute(self: Job, a: A, io: Io) !Result {
     const deadline = Io.Timestamp.now(io, .awake).addDuration(.fromSeconds(@intCast(timeout)));
     const temp = try Io.Dir.openDirAbsolute(io, self.root, .{});
     defer temp.close(io);
-    const name = try c.fmt(a, "flocizig-{s}", .{try c.uuid(a, io)});
+    const name = try c.fmt(a, "region127-{s}", .{try c.uuid(a, io)});
     try temp.createDir(io, name, .fromMode(0o700));
     defer temp.deleteTree(io, name) catch |err| std.log.warn("runtime directory cleanup failed ({s})", .{@errorName(err)});
     const dir = try temp.openDir(io, name, .{ .follow_symlinks = false });

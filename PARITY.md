@@ -32,7 +32,7 @@ The [edge cases](tests/edge_cases.py) exercise all eight services in a separate 
 
 Of **626 responses per server**, **608 matched** under the same normalization. For the other **18**, the test requires the following specific status and decoded body from each implementation. These differences are all in DynamoDB. None is counted as an equal response.
 
-| Cases | Operation | Flocigo | Flocizig |
+| Cases | Operation | Flocigo | Region 127 |
 | ---: | --- | --- | --- |
 | 3 | GetItem on list or map paths | Omits nested fields | Returns selected nested values |
 | 2 | PutItem with a nested existence condition | ConditionalCheckFailedException | Recognizes existing nested fields |
@@ -62,7 +62,7 @@ The SDK examples in [Python](tests/sdk.py) and [Go](tests/go-sdk/sdk_test.go) us
 - **DynamoDB documents** support nested projection and condition paths, attribute-to-attribute updates and projected transactional reads. For example, projecting `title` in `TransactGetItems` can trigger a Go HTTP 500. Zig returns the projected value. Zig also checks non-key values for malformed numbers, duplicate set members, invalid binary encoding and invalid NULL markers before accepting a write. [Regression tests](tests/regressions.py) cover these cases.
 - **SQS** adds JSON protocol support, `GetQueueUrl`, `ListQueues`, `GetQueueAttributes`, `SetQueueAttributes`, `ChangeMessageVisibility`, `PurgeQueue` and `DeleteQueue`. The JSON and Query clients share queues, messages, receipts, delay and visibility state.
 - **S3 Vectors** resumes after the last returned key so a page boundary does not omit the first unreturned item. The tests check replacements, distance ties and sorted results.
-- **Data handling** uses a Zig snapshot and an offline Go importer. The [migration tests](tests/migration.py) build real Go snapshots, verify data after a Zig restart, reject damaged inputs and check that existing files are preserved. Flocizig defaults to volatile storage. It never opens the Go files for live writes.
+- **Data handling** uses a Zig snapshot and an offline Go importer. The [migration tests](tests/migration.py) build real Go snapshots, verify data after a Zig restart, reject damaged inputs and check that existing files are preserved. Region 127 defaults to volatile storage. It never opens the Go files for live writes.
 - **Lambda** requires explicit opt-in before executing a local bootstrap. Its process environment starts from a limited set of variables and the package configuration. The default echo behavior needs no subprocess.
 
 ## Service boundaries
@@ -96,16 +96,16 @@ The [test runner](tests/check.py) combines the following checks for each Zig bui
 | Cross-library signature test with 128 fixtures | 1 |
 | Shared scenarios against Zig and Go | 58 |
 | Paired edge cases, one group per service | 8 |
-| Snapshot conversion | 3 |
+| Snapshot conversion | 4 |
 | HTTP smoke | 14 |
 | Input and storage safety | 4 |
 | Correctness regressions | 17 |
-| Transport and listener options | 9 |
-| Generated inputs and concurrency | 6 |
+| Transport and listener options | 10 |
+| Generated inputs, storage and concurrency | 7 |
 | Additional DynamoDB and SQS operations | 10 |
-| boto3 | 15 |
+| boto3 | 16 |
 | AWS SDK for Go v2 | 8 |
-| **Total per mode** | **196** |
+| **Total per mode** | **200** |
 
 Unit tests run with Zig's leak-checking allocator, inject allocation failures into store mutations and exercise cross-request data lifetimes. Eight [allocation failure tests](src/allocation_test.zig) fail each allocation in turn during a representative request to each service and check that the original state remains readable afterwards. Integration tests check rollback on snapshot failure, simultaneous transaction readers, overwrites during response transmission, hostile ZIP paths, runtime timeouts, oversized bodies and malformed requests. These checks sample many inputs. They cannot establish equivalence for every request, timing or failure mode.
 

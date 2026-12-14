@@ -33,7 +33,7 @@ done
     for cpu in v1 v2; do
         GOAMD64="$cpu" CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$work/go-$cpu" ./cmd/floci
     done
-    sha256sum "$work"/zig-*/bin/flocizig "$work"/go-v? "$work/load"
+    sha256sum "$work"/zig-*/bin/region127 "$work"/go-v? "$work/load"
 ) >&2
 {
     python3 "$work/zig/bench/targets.py" "$work/measurements.csv" --bin-dir "$work" >&2

@@ -1,4 +1,4 @@
-module flocizig/tests/go-sdk
+module region127/tests/go-sdk
 
 go 1.26.4
 

@@ -9,7 +9,7 @@ import unittest
 from support import ROOT, Server
 from test_ddb import TABLE, PK, comparison, definitions, key, put, schema, spec
 
-IMPORTER = ROOT / "zig-out/bin/flocizig-import-go"
+IMPORTER = ROOT / "zig-out/bin/region127-import-go"
 GO = None
 
 
@@ -19,7 +19,7 @@ class Migration(unittest.TestCase):
         self.source = folder / "go"
         self.dest = folder / "zig"
         self.source.mkdir()
-        self.snapshot = self.dest / "flocizig-v1.json"
+        self.snapshot = self.dest / "region127-v1.json"
 
     def seed(self, dynamo=True, events=True):
         with Server(GO, flags=("-data-dir", str(self.source))) as go:
@@ -90,6 +90,19 @@ class Migration(unittest.TestCase):
                 else:
                     self.assertEqual(zig.api("ddb", "GetItem", spec(3))["Item"], key(3))
         self.assertEqual(self.files, {p: p.read_bytes() for p in self.source.rglob("*.json")})
+
+    def test_preserves_legacy_destination(self):
+        self.seed(dynamo=False)
+        self.dest.mkdir()
+        legacy = self.dest / "flocizig-v1.json"
+        legacy.write_bytes(b"{}")
+        self.migrate("PathAlreadyExists")
+        self.assertFalse(self.snapshot.exists())
+        self.assertEqual(legacy.read_bytes(), b"{}")
+        self.snapshot.write_bytes(b"{ }")
+        self.migrate("AmbiguousSnapshots")
+        self.assertEqual(self.snapshot.read_bytes(), b"{ }")
+        self.assertEqual(legacy.read_bytes(), b"{}")
 
     def test_single_service(self):
         self.seed(events=False)

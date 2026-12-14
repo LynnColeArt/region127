@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-func TestFlocizigCatalog(t *testing.T) {
-	file, err := os.Create(os.Getenv("FLOCIZIG_ERROR_CASES"))
+func TestRegion127Catalog(t *testing.T) {
+	file, err := os.Create(os.Getenv("REGION127_ERROR_CASES"))
 	if err != nil {
 		t.Fatal(err)
 	}

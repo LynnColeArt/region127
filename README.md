@@ -1,6 +1,8 @@
-# Flocizig
+# Region 127 👽
 
-Flocizig is a local AWS emulator and embeddable Zig library. It ports the eight HTTP services in [Flocigo](https://github.com/LynnColeArt/flocigo/tree/2eb62ee5a431f1f70d9e396943ccca71ad84b13b) to Zig 0.16.0. The server builds from the Zig standard library alone. Development and verification use Linux x86-64.
+*We have AWS at home.*
+
+Your nearest AWS region is `127.0.0.1`. Region 127 runs as a local HTTP server or an embedded Zig library. It ports the eight HTTP services in [Flocigo](https://github.com/LynnColeArt/flocigo/tree/2eb62ee5a431f1f70d9e396943ccca71ad84b13b) to Zig 0.16.0. The server builds from the Zig standard library alone. Development and verification use Linux x86-64.
 
 See [functional coverage](PARITY.md) for the operation list and deliberate differences. The [benchmark report](BENCHMARKS.md) and [offline explorer](bench/explorer.html) compare Zig, Go, the JVM and native Java. The [memory results](MEMORY.md) cover storage reuse, lifetime tests and external instrumentation.
 
@@ -8,10 +10,10 @@ See [functional coverage](PARITY.md) for the operation list and deliberate diffe
 
 ```sh
 zig build -Doptimize=ReleaseSafe
-./zig-out/bin/flocizig -addr 127.0.0.1:9000
+./zig-out/bin/region127 serve
 ```
 
-The server binds to IPv4 loopback. It prints the actual port on startup, including when you pass `-addr 127.0.0.1:0`. Try these requests in a second terminal with a fresh server.
+The server listens on `127.0.0.1:9000` by default. Pass `-addr 127.0.0.1:0` to pick a free port and print the address. Existing scripts can omit `serve`. Try these requests in a second terminal with a fresh server on the default port.
 
 ```sh
 url=http://127.0.0.1:9000
@@ -58,39 +60,45 @@ assert s3.get_object(Bucket="library", Key="sample")["Body"].read() == b"hello"
 
 Use this HTTP server with trusted local clients. It accepts unsigned requests by default. It has no TLS or IAM policy engine.
 
-- `-verify-signatures` checks fixture signatures, including S3 presigned GET and PUT URLs. The default fixture is `test` / `test`. Override both `FLOCIZIG_ACCESS_KEY_ID` and `FLOCIZIG_SECRET_ACCESS_KEY` together. Use disposable test values. The server never needs your AWS account credentials.
+- `-verify-signatures` checks fixture signatures, including S3 presigned GET and PUT URLs. The default fixture is `test` / `test`. Override both `REGION127_ACCESS_KEY_ID` and `REGION127_SECRET_ACCESS_KEY` together. Use disposable test values. The server never needs your AWS account credentials.
 - `FLOCI_REGION`, then `AWS_REGION`, sets S3 bucket location and the region header. SQS queue ARNs use `AWS_REGION`, then `AWS_DEFAULT_REGION`. Both default to `us-east-1`. Other service identities follow Flocigo's local fixtures.
 - `-io-timeout-ms` defaults to 15000 and accepts 100 through 300000. This deadline covers reading a request and writing a response. It is suspended during handler work such as SQS long polling.
 - `floci/echo` works in process. **Enable `-allow-local-runtimes` only with trusted clients and packages.** On Linux this lets uploaded `provided.*` Lambda bootstrap programs run as your user with direct host access. Archive validation, a fresh working directory and a limited environment provide no sandbox. The default rejects host execution.
 
 ### Save state or import from Go
 
-Supply `-data-dir /path/to/private/directory` to save DynamoDB tables, items, indexes and tags, plus EventBridge buses and rules. Use a separate directory per running instance. The server atomically replaces `flocizig-v1.json` after a persistent change. A failed snapshot rolls back the in-memory change and returns HTTP 500. The other services and EventBridge targets are in memory. Without `-data-dir`, all data is in memory.
+Supply `-data-dir /path/to/private/directory` to save DynamoDB tables, items, indexes and tags, plus EventBridge buses and rules. Use a separate directory per running instance. The server atomically replaces `region127-v1.json` after a persistent change. A failed snapshot rolls back the in-memory change and returns HTTP 500. The other services and EventBridge targets are in memory. Without `-data-dir`, all data is in memory.
 
 Stop writes on the Go side or use a consistent copy of its data directory. Run the offline importer before starting Zig on the new directory.
 
 ```sh
 zig build migrate -- /path/to/flocigo-data /path/to/new-zig-data
-./zig-out/bin/flocizig -data-dir /path/to/new-zig-data
+./zig-out/bin/region127 serve -data-dir /path/to/new-zig-data
 ```
 
-The importer reads Flocigo v1 `ddb/store.json` and `eventbridge/store.json`. It can import either file alone. It leaves the sources untouched and refuses to replace an existing Zig snapshot. `zig build migration-tool -Doptimize=ReleaseSafe` installs `zig-out/bin/flocizig-import-go` as a separate executable. It takes the same two arguments.
+The importer reads Flocigo v1 `ddb/store.json` and `eventbridge/store.json`. It can import either file alone. It leaves the sources untouched and refuses to replace an existing Zig snapshot. `zig build migration-tool -Doptimize=ReleaseSafe` installs `zig-out/bin/region127-import-go` as a separate executable. It takes the same two arguments.
+
+### Upgrading from Flocizig
+
+Rebuild and change the command, Zig dependency and import to `region127`. Existing data directories keep using `flocizig-v1.json` in place. To adopt the new filename, stop the server and rename that file to `region127-v1.json` only if the destination is absent. If both files exist, the server and importer report `AmbiguousSnapshots` and leave both untouched.
+
+For signed requests, the old `FLOCIZIG_` credential pair still works when neither `REGION127_` variable is set. Set both new variables together. The server rejects incomplete pairs and empty values.
 
 ## Embed in a Zig test
 
-Run `zig build example` to exercise [the in-process S3 example](examples/embedded.zig). The package exports the `flocizig` module and [its public types](src/root.zig). Create one `Emulator`, keep it at a stable address and give each `request` its own arena. Pass the decoded path without a leading slash and a separate query string. Consume the response before releasing the input and resetting the arena. Call `deinit` after outstanding requests finish.
+Run `zig build example` to exercise [the in-process S3 example](examples/embedded.zig). The package exports the `region127` module and [its public types](src/root.zig). Create one `Emulator`, keep it at a stable address and give each `request` its own arena. Pass the decoded path without a leading slash and a separate query string. Consume the response before releasing the input and resetting the arena. Call `deinit` after outstanding requests finish.
 
 For a sibling project, add the following entry inside `.dependencies` in your `build.zig.zon`.
 
 ```zig
-.flocizig = .{ .path = "../flocizig" },
+.region127 = .{ .path = "../region127" },
 ```
 
 In `build.zig`, use the same target and optimization mode as the consuming module. Here `root` is that module.
 
 ```zig
-const dep = b.dependency("flocizig", .{ .target = target, .optimize = optimize });
-root.addImport("flocizig", dep.module("flocizig"));
+const dep = b.dependency("region127", .{ .target = target, .optimize = optimize });
+root.addImport("region127", dep.module("region127"));
 ```
 
 Use `registerRunner` for a thread-safe in-process Lambda callback and `waitForIdle` after submitting asynchronous events. Callbacks own their deadlines and return static or job-arena data.
@@ -128,9 +136,9 @@ python3 tests/check.py --mode both
 For live comparison and both AWS SDK suites, use a Flocigo checkout, Git, tar, Go 1.26.4 and Python with boto3. The Go SDK dependencies are pinned in [a test-only module](tests/go-sdk/go.mod).
 
 ```sh
-python3 -m venv /tmp/flocizig-sdk
-/tmp/flocizig-sdk/bin/python -m pip install boto3==1.44.23
-/tmp/flocizig-sdk/bin/python tests/check.py --mode both --go ../flocigo --sdk --go-sdk
+python3 -m venv /tmp/region127-sdk
+/tmp/region127-sdk/bin/python -m pip install boto3==1.44.23
+/tmp/region127-sdk/bin/python tests/check.py --mode both --go ../flocigo --sdk --go-sdk
 ```
 
 The three optional switches work independently. `--go` builds the committed Go revision in a temporary directory, runs its tests, checks both servers against the [same fixtures](tests/parity.py) and verifies migration. A [second suite](tests/edge_cases.py) compares individual requests and requires specific answers from each build for known differences. The runner also generates Go fixtures for the embedded error catalog and a separate SigV4 library test. Both checks need the Go checkout. The SDK tests use local fixture credentials. See [testing results and boundaries](PARITY.md) before relying on a particular service.

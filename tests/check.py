@@ -1,4 +1,4 @@
-"""Build and verify Flocizig in Debug, ReleaseSafe or both modes."""
+"""Build and verify Region 127 in Debug, ReleaseSafe or both modes."""
 import argparse
 import json
 import os
@@ -31,10 +31,10 @@ def build_go(repository, work):
     # The independent Go catalog is not mounted in the server. Generate
     # live examples only after building the unaltered reference.
     shutil.copyfile(ROOT / "tests/fixtures/catalog_test.go",
-                    work / "internal/errmap/flocizig_catalog_test.go")
+                    work / "internal/errmap/region127_catalog_test.go")
     cases = work / "error-cases.ndjson"
-    run("go", "test", "-count=1", "-run", "^TestFlocizigCatalog$", "./internal/errmap",
-        cwd=work, env={**os.environ, "FLOCIZIG_ERROR_CASES": str(cases)})
+    run("go", "test", "-count=1", "-run", "^TestRegion127Catalog$", "./internal/errmap",
+        cwd=work, env={**os.environ, "REGION127_ERROR_CASES": str(cases)})
     print(f"Collected {len(cases.read_bytes().splitlines())} rendered errors from Go", flush=True)
     return server
 
@@ -43,10 +43,10 @@ def signing_cases(work):
     # Keep these vectors independent of the Go server, which does not require
     # a signature on its default routes.
     shutil.copyfile(ROOT / "tests/fixtures/sigv4/signatures_test.go",
-                    work / "internal/sigv4/flocizig_signatures_test.go")
+                    work / "internal/sigv4/region127_signatures_test.go")
     cases = work / "signatures.ndjson"
-    run("go", "test", "-count=1", "-run", "^TestFlocizigSignatures$", "./internal/sigv4",
-        cwd=work, env={**os.environ, "FLOCIZIG_SIGNATURE_CASES": str(cases)})
+    run("go", "test", "-count=1", "-run", "^TestRegion127Signatures$", "./internal/sigv4",
+        cwd=work, env={**os.environ, "REGION127_SIGNATURE_CASES": str(cases)})
     print(f"Collected {len(cases.read_bytes().splitlines())} canonical requests and signatures from Go", flush=True)
     return cases
 
@@ -85,7 +85,7 @@ def main():
     args = parser.parse_args()
     os.environ["SERVER"] = str(DEFAULT)
     os.environ.pop("RUNTIME_FLAGS", None)
-    os.environ.pop("FLOCIZIG_ERROR_CASES", None)
+    os.environ.pop("REGION127_ERROR_CASES", None)
     run("zig", "version")
     run("zig", "fmt", "--check", "build.zig", "build.zig.zon", "src", "examples", "tests/signatures.zig", "tools")
     if args.sdk:
@@ -103,9 +103,9 @@ def main():
             run("zig", "build", optimize)
             if go:
                 # Compile a separate consumer so this also tests the public module boundary.
-                run("zig", "test", "-O", mode, "--dep", "flocizig", "-Mroot=tests/signatures.zig",
-                    "-O", mode, "-Mflocizig=src/root.zig",
-                    env={**os.environ, "FLOCIZIG_SIGNATURE_CASES": str(vectors)})
+                run("zig", "test", "-O", mode, "--dep", "region127", "-Mroot=tests/signatures.zig",
+                    "-O", mode, "-Mregion127=src/root.zig",
+                    env={**os.environ, "REGION127_SIGNATURE_CASES": str(vectors)})
                 run(sys.executable, "tests/parity.py", go, "--zig", DEFAULT)
                 run(sys.executable, "tests/edge_cases.py", go, "--zig", DEFAULT)
                 run("zig", "build", "migration-tool", optimize)
