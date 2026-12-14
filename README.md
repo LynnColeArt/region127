@@ -6,10 +6,49 @@ Your nearest AWS region is `127.0.0.1`. Region 127 runs as a local HTTP server o
 
 See [functional coverage](PARITY.md) for the operation list and deliberate differences. The [benchmark report](BENCHMARKS.md) and [offline explorer](bench/explorer.html) compare Zig, Go, the JVM and native Java. The [memory results](MEMORY.md) cover storage reuse, lifetime tests and external instrumentation.
 
-## Run locally
+## Install
+
+Packages include the `region127` server and the `region127-import-go` snapshot importer. Start the server explicitly with `region127 serve`. Installation does not start a background service.
+
+### Homebrew
+
+The [Lynn Cole Art tap](https://github.com/LynnColeArt/homebrew-tools) compiles the versioned source archive locally with Zig 0.16.0.
 
 ```sh
-zig build -Doptimize=ReleaseSafe
+brew install --build-from-source lynncoleart/tools/region127
+brew test lynncoleart/tools/region127
+```
+
+### Debian and Ubuntu
+
+The [Kinetic Actor archive](https://packages.kinetic.actor/) provides AMD64 and ARM64 packages. If you already use this archive, skip to `sudo apt update`. Otherwise, add it once using the following commands with curl and CA certificates installed.
+
+```sh
+(
+  set -eu
+  key=$(mktemp)
+  trap 'rm -f "$key"' EXIT
+  curl -fsSL https://packages.kinetic.actor/kinetic-actor-archive-keyring.gpg -o "$key"
+  echo "6976f3b4f5f690c2212e2cf96c4f42fb5a684290e9b8013513195d2fcec0a0fd  $key" | sha256sum -c -
+  sudo install -d -m 0755 /etc/apt/keyrings
+  sudo install -m 0644 "$key" /etc/apt/keyrings/kinetic-actor.gpg
+  echo 'deb [signed-by=/etc/apt/keyrings/kinetic-actor.gpg] https://packages.kinetic.actor/ ./' \
+    | sudo tee /etc/apt/sources.list.d/kinetic-actor.list
+)
+sudo apt update
+sudo apt install region127
+```
+
+### GitHub releases
+
+Download the [latest release](https://github.com/LynnColeArt/region127/releases/latest) for Linux or macOS and the matching `SHA256SUMS`. Select `amd64` for x86-64 or `arm64` for Apple silicon and other ARM64 systems. Compare the archive’s `shasum -a 256` output with its line in `SHA256SUMS` before extracting. Run `./region127 serve` from the extracted directory. The macOS archives are not notarized. Homebrew builds locally.
+
+## Run locally
+
+For a source checkout, use Zig 0.16.0 to build both commands.
+
+```sh
+zig build install migration-tool -Doptimize=ReleaseSafe
 ./zig-out/bin/region127 serve
 ```
 
@@ -152,3 +191,7 @@ The three optional switches work independently. `--go` builds the committed Go r
 For performance measurements, follow [the reproduction instructions](BENCHMARKS.md#reproduce). The benchmark builds committed copies of all three projects and checks each measured workload.
 
 See [upstream attribution](NOTICE.md) for the Flocigo and Floci credits.
+
+## Rebuild the release assets
+
+On Linux with Zig 0.16.0, Python 3, Git, GNU tar, gzip, file and dpkg-deb, check out the release tag and run `python3 tools/release.py /tmp/region127-dist` with a new output directory. The [builder](tools/release.py) uses committed files at HEAD and the commit timestamp. It produces source, four ReleaseSafe archives, both Debian packages and `SHA256SUMS`. Run `sha256sum -c SHA256SUMS` inside the output directory. The builder does not publish or sign anything.
