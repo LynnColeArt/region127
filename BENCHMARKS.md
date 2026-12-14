@@ -1,6 +1,6 @@
 # Region 127, Flocigo and Floci benchmarks
 
-The December 13, 2026 measurements predate the rename to Region 127. The results, file sizes and hashes describe the original binaries. The commands below use the current project name.
+The December 13, 2026 measurements predate the rename to Region 127. The comparisons describe the original binaries. See the [renamed build](#region-127-build-check) for the current executable size.
 
 **Region 127 had the smallest artifact and the highest median throughput in every shared case on this machine.** The ReleaseSafe executable was 1.40 MiB, 85.3% smaller than the stripped Go executable. The JVM application was 82.53 MiB before adding a JDK. The native Java executable was 151.06 MiB. Both Java editions include many services outside the [Flocigo port](PARITY.md).
 
@@ -131,6 +131,12 @@ Each server starts once per round. Each workload gets 24,000 untimed operations 
 Startup is wall time from launching the process to completing the first S3 CreateBucket, with a 1 ms pause between refused loopback connections. This includes the first HTTP request and scheduling delays. Linux `/proc/PID/status` supplies resident memory after readiness and after the workload, plus the process high-water mark. These are process readings in KiB, converted to MiB in the table. Java has the shorter workload list. No attempt was made to equalize garbage collection, tune the JVM heap or flush the filesystem cache.
 
 Host utilization samples the change in `/proc/stat` over each driver's lifetime, treating idle and I/O wait as idle. This includes the client, server and other workloads. Pairing by round helps show sensitivity to changing load. Servers within a round run at different times, so paired samples do not see exactly the same contention.
+
+## Region 127 build check
+
+On December 14, 2026, the host-target ReleaseSafe build of `region127` at `66e206d` was **1,466,120 bytes (1.40 MiB)**, up 1,408 bytes from the measured binary. Both benchmark scripts rebuilt it from clean Git archives. Each copy matched the local executable byte for byte, with SHA-256 `6b94316d68b181bc98a1cf3eeef6a03f8db1999b7bb8add8f24b0db759a04c5e`.
+
+A single round with `COUNT=128` verified 9,728 operations against Zig, Go and the JVM, plus 13,312 in the CPU target comparison. Replaying each checkpoint reproduced its CSV exactly. These short runs checked the launchers and workloads. The performance tables above use only the original eight rounds.
 
 ## Reproduce
 

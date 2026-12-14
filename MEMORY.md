@@ -15,6 +15,9 @@ Region 127 now uses [a checked allocator per emulator](src/root.zig) for the map
 | [Original allocator](tests/soak-before-allocator.csv) | 16 | 376,832 | 1,413,480,448 | 2,860 | 5,888 | 21,388 | 22,840 |
 | [Per-emulator allocator](tests/soak-results.csv) | 16 | 376,832 | 1,413,480,448 | 2,840 | 5,620 | 5,628 | 8,004 |
 | [Extended run](tests/soak-extended.csv) | 48 | 1,130,496 | 4,240,441,344 | 2,844 | 5,628 | 5,528 | 7,960 |
+| [Region 127](tests/soak-region127.csv) | 16 | 376,832 | 1,413,480,448 | 2,840 | 5,620 | 5,640 | 7,688 |
+
+On December 14, we repeated the 16-batch test with [Region 127 at `66e206d`](BENCHMARKS.md#region-127-build-check). A termination signal interrupted the first attempt after batch 14. The last row reports a fresh, uninterrupted run. We also repeated both Memcheck runs and the ThreadSanitizer checks below on this revision.
 
 The four memory columns are in KiB, sampled from `VmRSS` and `VmHWM` in `/proc/PID/status`. Each row was a separate run. The samples include stacks, mapped code and allocator overhead. A stable RSS for these runs alone cannot establish freedom from leaks. The [original benchmark](bench/BEFORE.md) identifies the earlier build. The [main report](BENCHMARKS.md) uses the per-emulator allocator.
 
