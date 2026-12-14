@@ -8,7 +8,7 @@ from pathlib import Path
 import time
 import unittest
 import zipfile
-from support import Case, Server
+from support import Case, Server, requires_local_runtimes
 
 BASE = "/2015-03-31/functions"
 
@@ -114,6 +114,7 @@ class Lambda(Case):
         self.fault_request("POST", path, 413, "PayloadTooLargeException", b"x" * (6 * 1024 * 1024 + 1))
 
 
+@requires_local_runtimes
 class ProvidedRuntime(unittest.TestCase):
     def setUp(self):
         flags = os.environ.get("RUNTIME_FLAGS", "-allow-local-runtimes").split()

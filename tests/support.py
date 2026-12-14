@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -15,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT = ROOT / "zig-out/bin/region127"
 TARGETS = dict(ddb="DynamoDB_20120810", eventbridge="AWSEvents", kinesis="Kinesis_20131202",
                sfn="AWSStepFunctions", s3vectors="S3Vectors")
+requires_local_runtimes = unittest.skipUnless(sys.platform == "linux", "Local Lambda runtimes require Linux")
 
 
 class Server:

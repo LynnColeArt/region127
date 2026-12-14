@@ -1,6 +1,6 @@
 """Checks for deliberate corrections to edge cases in the Go server."""
 from pathlib import Path
-from support import Case
+from support import Case, requires_local_runtimes
 
 
 class Regressions(Case):
@@ -250,6 +250,7 @@ class LambdaSafety(Case):
             self.request("POST", BASE, json.dumps(function("bad", raw, runtime="provided.al2")), status=400)
         self.assertEqual(json.loads(self.request("GET", BASE)[1])["Functions"], [])
 
+    @requires_local_runtimes
     def test_delete_during_invocation_and_cleanup(self):
         import time
         from concurrent.futures import ThreadPoolExecutor
@@ -283,6 +284,7 @@ class LambdaSafety(Case):
             time.sleep(.01)
         self.assertFalse(list(temp.glob("region127-*")))
 
+    @requires_local_runtimes
     def test_early_pipe_close_cannot_bypass_timeout(self):
         from test_lambda import function, package, create, BASE
         from support import Server
