@@ -112,7 +112,7 @@ def main():
                 run(sys.executable, "tests/migration.py", go)
             else:
                 run(sys.executable, "-m", "unittest", "discover", "-s", "tests")
-            for suite in ("http_test", "safety", "regressions", "transport", "robustness", "extensions"):
+            for suite in ("http_test", "safety", "regressions", "transport", "robustness", "extensions", "limits", "test_logs"):
                 run(sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", suite + ".py")
             if args.sdk:
                 run(sys.executable, "tests/sdk.py")

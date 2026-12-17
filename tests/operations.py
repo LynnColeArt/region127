@@ -18,3 +18,11 @@ REQUIRED = {
         DeleteObjectTagging CreateMultipartUpload UploadPart UploadPartCopy ListParts ListMultipartUploads
         CompleteMultipartUpload AbortMultipartUpload""",
 }
+
+# Region 127 services with no Flocigo counterpart. They are not part of the
+# paired contract, but the empty-request test still exercises their errors.
+EXTRA = {
+    "logs": """CreateLogGroup DeleteLogGroup DescribeLogGroups CreateLogStream DeleteLogStream DescribeLogStreams
+        PutLogEvents GetLogEvents FilterLogEvents PutRetentionPolicy DeleteRetentionPolicy
+        TagLogGroup UntagLogGroup ListTagsLogGroup TagResource UntagResource ListTagsForResource""",
+}

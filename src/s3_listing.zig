@@ -137,7 +137,7 @@ pub fn list(ctx: Context) !c.Response {
         if (mode == .uploads) {
             try w.print("<Upload><Key>{s}</Key><UploadId>{s}</UploadId>" ++ doc.initiator ++ doc.owner ++ "<StorageClass>{s}</StorageClass><Initiated>{s}</Initiated></Upload>", .{ name, row.upload, try xml(a, meta.storage), stamp });
         } else {
-            try w.print("<Contents><Key>{s}</Key><LastModified>{s}</LastModified><ETag>{s}</ETag><Size>{d}</Size><StorageClass>{s}</StorageClass>{s}</Contents>", .{ name, stamp, entry.etag(), entry.data.len, try xml(a, meta.storage), if (want_owner) doc.owner else "" });
+            try w.print("<Contents><Key>{s}</Key><LastModified>{s}</LastModified><ETag>{s}</ETag><Size>{d}</Size><StorageClass>{s}</StorageClass>{s}</Contents>", .{ name, stamp, entry.etag(), entry.size, try xml(a, meta.storage), if (want_owner) doc.owner else "" });
         }
     }
     for (page.items) |row| if (row.common) {

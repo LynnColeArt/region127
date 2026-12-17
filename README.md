@@ -2,7 +2,7 @@
 
 *We have AWS at home.*
 
-Your nearest AWS region is `127.0.0.1`. Region 127 runs as a local HTTP server or an embedded Zig library. It ports the eight HTTP services in [Flocigo](https://github.com/LynnColeArt/flocigo) to Zig 0.16.0. The server builds from the Zig standard library alone. The standard checks run on Linux and macOS. The reference comparisons use Linux x86-64.
+Your nearest AWS region is `127.0.0.1`. Region 127 runs as a local HTTP server or an embedded Zig library. It ports the eight HTTP services in [Flocigo](https://github.com/LynnColeArt/flocigo) to Zig 0.16.0 and adds a CloudWatch Logs service modeled on [Floci](https://github.com/floci-io/floci). The server builds from the Zig standard library alone. The standard checks run on Linux and macOS. The reference comparisons use Linux x86-64.
 
 See [functional coverage](PARITY.md) for the operation list and deliberate differences. The [benchmark report](BENCHMARKS.md) and [offline explorer](bench/explorer.html) compare Zig, Go, the JVM and native Java. The [memory results](MEMORY.md) cover storage reuse, lifetime tests and external instrumentation.
 
@@ -63,7 +63,7 @@ curl -fsS "$url/books/title"
 
 The last request returns `Treasure Island`. Use `--help` to list the switches.
 
-| Service | Flocigo-compatible path | boto3 endpoint suffix | Wire format |
+| Service | Server path | boto3 endpoint suffix | Wire format |
 | --- | --- | --- | --- |
 | S3 | `/` | root | Path-style REST and XML |
 | Lambda | `/2015-03-31/functions` | root | REST, JSON and bytes |
@@ -73,6 +73,7 @@ The last request returns `Treasure Island`. Use `--help` to list the switches.
 | Kinesis | `/kinesis/` | `/kinesis` | AWS JSON |
 | Step Functions | `/sfn/` | `/sfn` | AWS JSON |
 | S3 Vectors | `/s3vectors/` | `/s3vectors` | AWS JSON and operation paths |
+| CloudWatch Logs | `/logs/` | `/logs` | AWS JSON 1.1 (`Logs_20140328.*`) |
 
 For SDK clients, use the suffixes shown without a trailing slash. AWS JSON requests can also use the root when they carry a recognized `X-Amz-Target`. Flocigo's trailing-slash paths preserve a few unusual Go response shapes. [The compatibility notes](PARITY.md#sdk-and-flocigo-routes) explain those differences.
 
@@ -95,6 +96,25 @@ s3.put_object(Bucket="library", Key="sample", Body=b"hello")
 assert s3.get_object(Bucket="library", Key="sample")["Body"].read() == b"hello"
 ```
 
+CloudWatch Logs uses the same endpoint and the SDK's Logs JSON target. The server supports group and stream lifecycle, `PutLogEvents`, `GetLogEvents`, `FilterLogEvents`, retention policies, deletion protection, KMS association metadata and both tag APIs. Filter patterns support terms, quoted phrases, `?` alternatives and `-` exclusions; JSON selector patterns are not implemented.
+
+```python
+logs = boto3.client(
+    "logs",
+    endpoint_url="http://127.0.0.1:9000",
+    region_name="us-east-1",
+    aws_access_key_id="test",
+    aws_secret_access_key="test",
+)
+logs.create_log_group(logGroupName="app")
+logs.create_log_stream(logGroupName="app", logStreamName="main")
+logs.put_log_events(logGroupName="app", logStreamName="main", logEvents=[
+    {"timestamp": 1, "message": "started"},
+])
+page = logs.get_log_events(logGroupName="app", logStreamName="main", startFromHead=True)
+assert [event["message"] for event in page["events"]] == ["started"]
+```
+
 ### Local trust and configuration
 
 Use this HTTP server with trusted local clients. It accepts unsigned requests by default. It has no TLS or IAM policy engine.
@@ -103,10 +123,13 @@ Use this HTTP server with trusted local clients. It accepts unsigned requests by
 - `FLOCI_REGION`, then `AWS_REGION`, sets S3 bucket location and the region header. SQS queue ARNs use `AWS_REGION`, then `AWS_DEFAULT_REGION`. Both default to `us-east-1`. Other service identities follow Flocigo's local fixtures.
 - `-io-timeout-ms` defaults to 15000 and accepts 100 through 300000. This deadline covers reading a request and writing a response. It is suspended during handler work such as SQS long polling.
 - `floci/echo` works in process. **Enable `-allow-local-runtimes` only with trusted clients and packages.** On Linux this lets uploaded `provided.*` Lambda bootstrap programs run as your user with direct host access. Archive validation, a fresh working directory and a limited environment provide no sandbox. The default rejects host execution.
+- `-store-limit-mb` sets the retained-store ceiling (default 512). `-max-entries` sets the entry ceiling (default 100000). Pass `0` for either switch to remove that ceiling.
+- `-max-body-mb` and `-multipart-limit-mb` set the request-body and assembled-multipart ceilings (defaults 16 and 64).
+- `-disk-storage` requires `-data-dir`. It keeps retained values of at least 1 MiB in `.s3-blobs` under the data directory and maps them read-only. S3 `GET` responses stream from the file instead of copying the object into the request arena. The object index remains volatile like the other S3 state. Without this switch, all values stay in the retained heap and count against the store ceiling.
 
 ### Save state or import from Go
 
-Supply `-data-dir /path/to/private/directory` to save DynamoDB tables, items, indexes and tags, plus EventBridge buses and rules. Use a separate directory per running instance. The server atomically replaces `region127-v1.json` after a persistent change. A failed snapshot rolls back the in-memory change and returns HTTP 500. The other services and EventBridge targets are in memory. Without `-data-dir`, all data is in memory.
+Supply `-data-dir /path/to/private/directory` to save DynamoDB tables, items, indexes and tags, plus EventBridge buses and rules. Use a separate directory per running instance. The server atomically replaces `region127-v1.json` after a persistent change. A failed snapshot rolls back the in-memory change and returns HTTP 500. The other services, EventBridge targets and CloudWatch Logs are in memory. Without `-data-dir`, all data is in memory.
 
 Stop writes on the Go side or use a consistent copy of its data directory. Run the offline importer before starting Zig on the new directory.
 
@@ -140,6 +163,8 @@ const dep = b.dependency("region127", .{ .target = target, .optimize = optimize 
 root.addImport("region127", dep.module("region127"));
 ```
 
+The public `Options` type also exposes the retained-store, body and multipart ceilings. Set `disk_storage` with `data_dir` to keep large retained values in files; S3 reads then stream from the mapped file.
+
 Use `registerRunner` for a thread-safe in-process Lambda callback and `waitForIdle` after submitting asynchronous events. Callbacks own their deadlines and return static or job-arena data.
 
 The [delivery module](src/delivery.zig) supports SNS subscriptions and EventBridge dispatch with an explicitly supplied queue emulator or HTTP client. The [loopback test](src/delivery.zig) resolves a single numeric address inline. See the [Zig 0.16 resolver caveat](MEMORY.md#isolating-the-loopback-warning) if you use a threaded HTTP client.
@@ -153,15 +178,15 @@ Use Debug for development and ReleaseSafe for optimized execution. Both retain Z
 | Resource | Limit |
 | --- | --- |
 | Active connections | 64 |
-| HTTP headers and body | 16 KiB headers and 16 MiB body |
-| HTTP request arena backing | 256 MiB per connection, with at most 256 KiB retained for reuse |
+| HTTP headers and body | 16 KiB headers and `-max-body-mb` (default 16 MiB) |
+| HTTP request arena backing | 256 MiB or the larger of the configured body and multipart limits plus 64 MiB per connection, with at most 256 KiB retained for reuse |
 | JSON | 64 nesting levels and 262,144 structural markers per parsed document |
-| Retained store | 100,000 internal entries and 512 MiB of key, value, MIME and coordinate bytes |
+| Retained store | 100,000 internal entries and 512 MiB of key, value, MIME and coordinate bytes, or the ceilings from `-max-entries` and `-store-limit-mb` |
 | Snapshot | Under 128 MiB |
-| Multipart object assembly | 64 MiB |
+| Multipart object assembly | 64 MiB, or `-multipart-limit-mb` |
 | Lambda | 8 simultaneous local jobs, 6 MiB invocation input, 64 MiB expanded ZIP and 4,096 entries |
 
-These are individual limits. Indexes, allocator overhead, worker stacks, snapshots, additional scratch memory and subprocesses also consume memory. The server has no process-wide RSS cap. Runtime checks, leak detection and allocation-failure tests reduce risk but cannot prove memory safety.
+These are individual limits. Indexes, allocator overhead, worker stacks, snapshots, additional scratch memory and subprocesses also consume memory. The server has no process-wide RSS cap. `-store-limit-mb 0` and `-max-entries 0` remove the retained-store ceilings for workloads that need them. `-disk-storage` moves large values out of the retained heap; S3 bodies are also streamed from disk on `GET`. Runtime checks, leak detection and allocation-failure tests reduce risk but cannot prove memory safety.
 
 ## Verify
 

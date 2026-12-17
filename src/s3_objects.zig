@@ -69,8 +69,12 @@ fn get(ctx: Context) !c.Response {
     };
     if (span) |s| {
         res.status = .partial_content;
-        res.body = try a.dupe(u8, bytes[s.start..s.end]);
+        if (e.blob) |path| {
+            res.file = .{ .file = try ctx.db.openBlob(path), .offset = s.start, .len = s.end - s.start };
+        } else res.body = try a.dupe(u8, bytes[s.start..s.end]);
         res.range = if (s.start == s.end) try c.fmt(a, "bytes */{d}", .{bytes.len}) else try c.fmt(a, "bytes {d}-{d}/{d}", .{ s.start, s.end - 1, bytes.len });
+    } else if (e.blob) |path| {
+        res.file = .{ .file = try ctx.db.openBlob(path), .len = bytes.len };
     } else res.body = try a.dupe(u8, bytes);
     return res;
 }

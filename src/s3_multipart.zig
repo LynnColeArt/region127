@@ -52,7 +52,7 @@ fn list(ctx: Context, id: S, upload: S, prefix: S) !c.Response {
             break;
         }
         const e = ctx.db.map.get(part).?;
-        try out.print("<Part><PartNumber>{d}</PartNumber><LastModified>{s}</LastModified><ETag>{s}</ETag><Size>{d}</Size></Part>", .{ number, try dates.format(a, e.modified_ms, .iso_millis), e.etag(), e.data.len });
+        try out.print("<Part><PartNumber>{d}</PartNumber><LastModified>{s}</LastModified><ETag>{s}</ETag><Size>{d}</Size></Part>", .{ number, try dates.format(a, e.modified_ms, .iso_millis), e.etag(), e.size });
         last = number;
         count += 1;
     };
@@ -76,7 +76,7 @@ fn complete(ctx: Context, upload: S, prefix: S) !c.Response {
         const part = ctx.db.map.get(try c.fmt(a, "{s}{d:0>5}", .{ prefix, num })) orelse return error.InvalidPart;
         const tag = std.mem.trim(u8, try piece.field("ETag"), " \"\t\r\n");
         if (!eq(tag, std.mem.trim(u8, part.etag(), "\""))) return error.InvalidPart;
-        if (data.written().len + part.data.len > 64 * 1024 * 1024) return error.EntityTooLarge;
+        if (data.written().len + part.data.len > ctx.db.max_multipart_bytes) return error.EntityTooLarge;
         try data.writer.writeAll(part.data);
         try sizes.append(a, part.data.len);
         var digest: [16]u8 = undefined;

@@ -1,6 +1,6 @@
 # Functional coverage
 
-The reference is the [Flocigo](https://github.com/LynnColeArt/flocigo) executable built from local revision `2eb62ee`. See the [reference checkout requirements](README.md#compare-with-flocigo). Its router mounts eight services. We compare observable behavior against that binary and separately test the Zig library and SDK extensions. Floci Java supplies a performance comparison for overlapping features. Its wider service catalog is outside this port.
+The reference is the [Flocigo](https://github.com/LynnColeArt/flocigo) executable built from local revision `2eb62ee`. See the [reference checkout requirements](README.md#compare-with-flocigo). Its router mounts eight services. Region 127 mounts those eight and adds CloudWatch Logs, modeled on Floci. We compare observable behavior against the Flocigo binary and separately test the Zig library, the Logs service and SDK extensions. Floci Java supplies a performance comparison for overlapping features. Its wider service catalog is outside this port.
 
 ## Shared HTTP contract
 
@@ -77,10 +77,13 @@ The SDK examples in [Python](tests/sdk.py) and [Go](tests/go-sdk/sdk_test.go) us
 | Step Functions | Synchronous interpreter with a 100-step limit. Both paths support Succeed, Fail, Wait and numeric or equality Choice tests. On `/sfn/`, Pass ignores Result and Next as in Go, so a Pass without End exhausts the step limit. On `/sfn`, Pass honors Result and Next, and Choice also supports typed tests. Task, Map and Parallel advance without invoking services or running branches. StopExecution updates a recorded execution. It cannot interrupt a running Wait. There is no Retry or Catch engine. |
 | Lambda | Inline ZIP uploads, code download, DryRun, synchronous and Event invocations. Unregistered managed runtimes echo the payload. Local Linux `provided.*` execution requires trusted packages. A callback can provide another runtime. |
 | S3 Vectors | Float32 storage, exact cosine or Euclidean search, metadata filters and bounded top-K selection. Search scans stored vectors. Encryption configuration is metadata. |
+| CloudWatch Logs | Log groups, streams, events, retention, deletion protection, KMS association metadata and both tag APIs. `FilterLogEvents` supports terms, quoted phrases, `?` alternatives and `-` exclusions. JSON selector patterns, subscription filters, metric filters, Logs Insights, deliveries and account/cross-account policies are not implemented. Logs are volatile even with `-data-dir`. |
 
 S3 accepts configuration PUT and DELETE requests for `acl`, `cors`, `website`, `policy`, `lifecycle`, `logging`, `replication`, `requestPayment`, `accelerate`, `notification`, `analytics`, `inventory`, `metrics`, `ownershipControls`, `publicAccessBlock`, `intelligent-tiering`, `object-lock` and `encryption`. Their settings have no enforcement or durable effect. The [S3 tests](tests/test_s3.py) check that these requests leave the bucket usable.
 
 SNS remains a library surface. [Dispatcher](src/delivery.zig) supports direct delivery and filtered fan-out to SQS or HTTP, including raw messages or notification envelopes. It also supports EventBridge target selection and delivery. Lambda destinations return `LambdaNotImplemented`. The server exposes no SNS topic lifecycle API.
+
+CloudWatch Logs has no Flocigo counterpart, so it is covered by its own HTTP suite and an optional boto3 round trip rather than the shared differential scenarios. The service uses the same request arena and retained store as the other handlers. Event keys include the group, stream and monotonically increasing sequence, which keeps `GetLogEvents`, `FilterLogEvents` and paging deterministic without an unbounded in-memory index.
 
 The [embedded error catalog](src/errmap.zig) provides 108 canonical codes. Its family mappings cover 56 S3, 31 DynamoDB and 29 SQS cases, including shared codes. Like the reference library, it is independent of the HTTP services' own renderers. The [Go fixture](tests/fixtures/catalog_test.go) renders every code and two unknown codes for all three families twice, with defaults and with overrides. The Zig test checks all 660 statuses, header sets and exact body bytes separately from the HTTP scenarios. The Zig helper rejects invalid UTF-8, unsafe header values and conflicting extra JSON members.
 
@@ -92,7 +95,7 @@ The [test runner](tests/check.py) combines the following checks for each Zig bui
 
 | Group | Tests |
 | --- | ---: |
-| Zig unit and ownership checks | 43 |
+| Zig unit and ownership checks | 45 |
 | Cross-library signature test with 128 fixtures | 1 |
 | Shared scenarios against Zig and Go | 58 |
 | Paired edge cases, one group per service | 8 |
@@ -103,9 +106,11 @@ The [test runner](tests/check.py) combines the following checks for each Zig bui
 | Transport and listener options | 10 |
 | Generated inputs, storage and concurrency | 7 |
 | Additional DynamoDB and SQS operations | 10 |
-| boto3 | 16 |
+| CloudWatch Logs | 4 |
+| Configurable limits and disk storage | 3 |
+| boto3 | 17 |
 | AWS SDK for Go v2 | 8 |
-| **Total per mode** | **200** |
+| **Total per mode** | **210** |
 
 Unit tests run with Zig's leak-checking allocator, inject allocation failures into store mutations and exercise cross-request data lifetimes. Eight [allocation failure tests](src/allocation_test.zig) fail each allocation in turn during a representative request to each service and check that the original state remains readable afterwards. Integration tests check rollback on snapshot failure, simultaneous transaction readers, overwrites during response transmission, hostile ZIP paths, runtime timeouts, oversized bodies and malformed requests. These checks sample many inputs. They cannot establish equivalence for every request, timing or failure mode.
 

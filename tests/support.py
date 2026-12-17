@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT = ROOT / "zig-out/bin/region127"
 TARGETS = dict(ddb="DynamoDB_20120810", eventbridge="AWSEvents", kinesis="Kinesis_20131202",
-               sfn="AWSStepFunctions", s3vectors="S3Vectors")
+               sfn="AWSStepFunctions", s3vectors="S3Vectors", logs="Logs_20140328")
 requires_local_runtimes = unittest.skipUnless(sys.platform == "linux", "Local Lambda runtimes require Linux")
 
 

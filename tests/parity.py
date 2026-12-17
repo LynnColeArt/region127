@@ -158,6 +158,7 @@ def run(executable, go):
 
     os.environ["SERVER"] = str(executable.resolve())
     os.environ["RUNTIME_FLAGS"] = "" if go else "-allow-local-runtimes"
+    os.environ["REGION127_PARITY"] = "1"
     Server.observer = trace.record
     try:
         suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"))
