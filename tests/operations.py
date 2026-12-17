@@ -25,4 +25,6 @@ EXTRA = {
     "logs": """CreateLogGroup DeleteLogGroup DescribeLogGroups CreateLogStream DeleteLogStream DescribeLogStreams
         PutLogEvents GetLogEvents FilterLogEvents PutRetentionPolicy DeleteRetentionPolicy
         TagLogGroup UntagLogGroup ListTagsLogGroup TagResource UntagResource ListTagsForResource""",
+    "metrics": """PutMetricData ListMetrics GetMetricStatistics GetMetricData PutMetricAlarm DescribeAlarms
+        DeleteAlarms SetAlarmState ListTagsForResource TagResource UntagResource""",
 }

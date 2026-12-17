@@ -14,6 +14,7 @@ DEFAULT = {
     "sfn": "ExecutionDoesNotExist",
     "s3vectors": "ResourceNotFoundException",
     "logs": "InvalidParameterException",
+    "metrics": "InvalidParameterValue",
 }
 EXCEPTIONS = {
     "ddb": {"UnknownOp": "UnknownOperationException"},
@@ -41,12 +42,18 @@ EXCEPTIONS = {
     "logs": {
         "DescribeLogGroups": None, "UnknownOp": "UnknownOperationException",
     },
+    "metrics": {
+        "ListMetrics": None, "GetMetricStatistics": None, "DescribeAlarms": None,
+        "DeleteAlarms": None, "ListTagsForResource": None, "TagResource": None,
+        "UntagResource": None, "SetAlarmState": "ResourceNotFoundException",
+        "UnknownOp": "UnknownOperationException",
+    },
 }
 
 
 class EmptyRequests(Case):
     def services(self):
-        return [name for name in TARGETS if not (os.environ.get("REGION127_PARITY") and name == "logs")]
+        return [name for name in TARGETS if not (os.environ.get("REGION127_PARITY") and name in {"logs", "metrics"})]
 
     def test_empty_request_and_unknown_operation(self):
         for service in self.services():

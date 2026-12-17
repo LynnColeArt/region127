@@ -10,7 +10,7 @@ from test_lambda import package
 
 class SDK(Case):
     def setUp(self):
-        # Exercise an independent signer for the eight Flocigo services and Logs. The mixed
+        # Exercise an independent signer for the eight Flocigo services, Logs and Metrics. The mixed
         # protocol test also uses intentionally unsigned Query requests.
         flags = [] if self._testMethodName == "test_sqs_protocol_interop" else ["-verify-signatures"]
         env = dict(REGION127_ACCESS_KEY_ID="fixture", REGION127_SECRET_ACCESS_KEY="fixture")
@@ -19,7 +19,7 @@ class SDK(Case):
     def client(self, service, signature=None):
         route = {"s3": "", "dynamodb": "/ddb", "events": "/eventbridge", "lambda": "",
                  "stepfunctions": "/sfn", "sqs": "/sqs", "s3vectors": "/s3vectors",
-                 "kinesis": "/kinesis", "logs": "/logs"}[service]
+                 "kinesis": "/kinesis", "logs": "/logs", "cloudwatch": "/cloudwatch"}[service]
         return boto3.client(service, endpoint_url="http://" + self.server.host + route,
                             config=Config(signature_version=signature, retries={"max_attempts": 0}, proxies={}, s3={"addressing_style": "path"}),
                             region_name="us-east-1", aws_access_key_id="fixture", aws_secret_access_key="fixture")
@@ -158,6 +158,35 @@ class SDK(Case):
         self.assertEqual(logs.list_tags_log_group(logGroupName="app")["tags"], {"env": "test"})
         logs.delete_log_group(logGroupName="app")
         self.assertEqual(logs.describe_log_groups()["logGroups"], [])
+
+    def test_metrics(self):
+        metrics = self.client("cloudwatch")
+        metrics.put_metric_data(Namespace="App", MetricData=[
+            {"MetricName": "Latency", "Value": 2, "Unit": "Count",
+             "Dimensions": [{"Name": "Env", "Value": "test"}]},
+        ])
+        listed = metrics.list_metrics(Namespace="App")["Metrics"]
+        self.assertEqual(listed[0]["MetricName"], "Latency")
+        stats = metrics.get_metric_statistics(
+            Namespace="App", MetricName="Latency", Period=60,
+            StartTime="2020-01-01T00:00:00Z", EndTime="2030-01-01T00:00:00Z",
+            Statistics=["Average", "Sum"], Dimensions=[{"Name": "Env", "Value": "test"}])
+        self.assertEqual(stats["Datapoints"][0]["Average"], 2)
+        metrics.put_metric_alarm(AlarmName="high", MetricName="Latency", Namespace="App",
+                                 Statistic="Average", Period=60, EvaluationPeriods=1,
+                                 Threshold=3, ComparisonOperator="GreaterThanThreshold",
+                                 Tags=[{"Key": "team", "Value": "core"}])
+        alarm = metrics.describe_alarms(AlarmNames=["high"])["MetricAlarms"][0]
+        self.assertEqual(alarm["StateValue"], "INSUFFICIENT_DATA")
+        metrics.set_alarm_state(AlarmName="high", StateValue="ALARM", StateReason="test")
+        self.assertEqual(metrics.describe_alarms(AlarmNames=["high"])["MetricAlarms"][0]["StateValue"], "ALARM")
+        self.assertEqual(metrics.list_tags_for_resource(ResourceARN=alarm["AlarmArn"])["Tags"],
+                         [{"Key": "team", "Value": "core"}])
+        metrics.tag_resource(ResourceARN=alarm["AlarmArn"], Tags=[{"Key": "owner", "Value": "me"}])
+        metrics.untag_resource(ResourceARN=alarm["AlarmArn"], TagKeys=["team"])
+        self.assertEqual(metrics.list_tags_for_resource(ResourceARN=alarm["AlarmArn"])["Tags"],
+                         [{"Key": "owner", "Value": "me"}])
+        metrics.delete_alarms(AlarmNames=["high"])
 
     def test_sqs_protocol_interop(self):
         client = self.client("sqs")

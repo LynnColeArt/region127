@@ -2,7 +2,7 @@
 
 *We have AWS at home.*
 
-Your nearest AWS region is `127.0.0.1`. Region 127 runs as a local HTTP server or an embedded Zig library. It ports the eight HTTP services in [Flocigo](https://github.com/LynnColeArt/flocigo) to Zig 0.16.0 and adds a CloudWatch Logs service modeled on [Floci](https://github.com/floci-io/floci). The server builds from the Zig standard library alone. The standard checks run on Linux and macOS. The reference comparisons use Linux x86-64.
+Your nearest AWS region is `127.0.0.1`. Region 127 runs as a local HTTP server or an embedded Zig library. It ports the eight HTTP services in [Flocigo](https://github.com/LynnColeArt/flocigo) to Zig 0.16.0 and adds CloudWatch Logs and Metrics services modeled on [Floci](https://github.com/floci-io/floci). The server builds from the Zig standard library alone. The standard checks run on Linux and macOS. The reference comparisons use Linux x86-64.
 
 See [functional coverage](PARITY.md) for the operation list and deliberate differences. The [benchmark report](BENCHMARKS.md) and [offline explorer](bench/explorer.html) compare Zig, Go, the JVM and native Java. The [memory results](MEMORY.md) cover storage reuse, lifetime tests and external instrumentation.
 
@@ -74,6 +74,7 @@ The last request returns `Treasure Island`. Use `--help` to list the switches.
 | Step Functions | `/sfn/` | `/sfn` | AWS JSON |
 | S3 Vectors | `/s3vectors/` | `/s3vectors` | AWS JSON and operation paths |
 | CloudWatch Logs | `/logs/` (regular Floci shape) | `/logs` | AWS JSON 1.1 (`Logs_20140328.*`) |
+| CloudWatch Metrics | `/cloudwatch/` and root Query | `/cloudwatch` | Query XML and AWS JSON 1.1 (`GraniteServiceVersion20100801.*`) |
 
 For SDK clients, use the suffixes shown without a trailing slash. AWS JSON requests can also use the root when they carry a recognized `X-Amz-Target`. Flocigo's trailing-slash paths preserve a few unusual Go response shapes. The same convention applies to CloudWatch Logs: `/logs` and root requests return AWS/newer-Floci fields, while `/logs/` preserves regular Floci's `createdTime`, group ARN without `:*`, zero group `storedBytes`, and omitted stream `arn` and filtered-event `logStreamName`. [The compatibility notes](PARITY.md#sdk-and-flocigo-routes) explain those differences.
 
@@ -115,6 +116,8 @@ page = logs.get_log_events(logGroupName="app", logStreamName="main", startFromHe
 assert [event["message"] for event in page["events"]] == ["started"]
 ```
 
+CloudWatch Metrics accepts regular Floci's Query protocol at the root or `/cloudwatch/`, and the SDK JSON protocol with `X-Amz-Target: GraniteServiceVersion20100801.*`. It supports `PutMetricData`, `ListMetrics`, `GetMetricStatistics`, `GetMetricData`, `PutMetricAlarm`, `DescribeAlarms`, `DeleteAlarms`, `SetAlarmState` and the three tag operations. Alarms are stored and can be read back or moved with `SetAlarmState`; there is no background alarm evaluator. Metrics and alarms are volatile like CloudWatch Logs.
+
 ### Local trust and configuration
 
 Use this HTTP server with trusted local clients. It accepts unsigned requests by default. It has no TLS or IAM policy engine.
@@ -129,7 +132,7 @@ Use this HTTP server with trusted local clients. It accepts unsigned requests by
 
 ### Save state or import from Go
 
-Supply `-data-dir /path/to/private/directory` to save DynamoDB tables, items, indexes and tags, plus EventBridge buses and rules. Use a separate directory per running instance. The server atomically replaces `region127-v1.json` after a persistent change. A failed snapshot rolls back the in-memory change and returns HTTP 500. The other services, EventBridge targets and CloudWatch Logs are in memory. Without `-data-dir`, all data is in memory.
+Supply `-data-dir /path/to/private/directory` to save DynamoDB tables, items, indexes and tags, plus EventBridge buses and rules. Use a separate directory per running instance. The server atomically replaces `region127-v1.json` after a persistent change. A failed snapshot rolls back the in-memory change and returns HTTP 500. The other services, EventBridge targets, CloudWatch Logs and CloudWatch Metrics are in memory. Without `-data-dir`, all data is in memory.
 
 Stop writes on the Go side or use a consistent copy of its data directory. Run the offline importer before starting Zig on the new directory.
 
