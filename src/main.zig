@@ -78,7 +78,7 @@ fn serve(io: Io, db: *Store, stream: Io.net.Stream, entry: *Pool.Entry, timeout_
         .stack_trace_frames = 0,
         .safety = true,
     }) = .init;
-    backing.requested_memory_limit = 256 * 1024 * 1024;
+    backing.requested_memory_limit = @max(256 * 1024 * 1024, @max(db.max_body_bytes, db.max_multipart_bytes) + 64 * 1024 * 1024);
     defer _ = backing.deinit();
     var arena = std.heap.ArenaAllocator.init(backing.allocator());
     defer arena.deinit();
@@ -122,7 +122,7 @@ fn serve(io: Io, db: *Store, stream: Io.net.Stream, entry: *Pool.Entry, timeout_
         }
         if (!host and req.head.version == .@"HTTP/1.1") return reject(&req, .bad_request);
         const length = req.head.content_length orelse 0;
-        if (length > body.max_body) return reject(&req, .payload_too_large);
+        if (length > db.max_body_bytes) return reject(&req, .payload_too_large);
         if (length > 0 or req.head.transfer_encoding == .chunked) {
             if (!req.head.method.requestHasBody()) return reject(&req, .bad_request);
             if (req.head.transfer_encoding == .chunked) {
@@ -131,7 +131,7 @@ fn serve(io: Io, db: *Store, stream: Io.net.Stream, entry: *Pool.Entry, timeout_
                     try wr.interface.flush();
                 }
                 // All head slices needed by the router have already been copied.
-                r.body = body.readChunked(&rd.interface, a) catch |err| switch (err) {
+                r.body = body.readChunked(&rd.interface, a, db.max_body_bytes) catch |err| switch (err) {
                     error.TooLarge => return reject(&req, .payload_too_large),
                     error.OutOfMemory => return err,
                     else => return reject(&req, .bad_request),
@@ -157,7 +157,35 @@ fn serve(io: Io, db: *Store, stream: Io.net.Stream, entry: *Pool.Entry, timeout_
         if (res.etag) |tag| try res.add(a, "etag", tag);
         if (res.range) |range| try res.add(a, "content-range", range);
         entry.arm(io, timeout_ms);
-        try req.respond(res.body, .{ .status = res.status, .extra_headers = res.headers.items });
+        if (res.file) |fb| {
+            var file_buf: [64 * 1024]u8 = undefined;
+            var out_buf: [8192]u8 = undefined;
+            defer fb.file.close(io);
+            var writer = try req.respondStreaming(&out_buf, .{
+                .content_length = fb.len,
+                .respond_options = .{ .status = res.status, .extra_headers = res.headers.items },
+            });
+            var pos = fb.offset;
+            var left = fb.len;
+            if (req.head.method == .HEAD) {
+                // The body is elided, but the writer still has to consume the
+                // declared length. Avoid reading the file for a HEAD request.
+                @memset(file_buf[0..@min(left, file_buf.len)], 0);
+                while (left > 0) {
+                    const n = @min(left, file_buf.len);
+                    try writer.writer.writeAll(file_buf[0..n]);
+                    left -= n;
+                }
+            } else while (left > 0) {
+                const want = @min(left, file_buf.len);
+                const n = try fb.file.readPositionalAll(io, file_buf[0..want], pos);
+                if (n == 0) return error.ShortRead;
+                try writer.writer.writeAll(file_buf[0..n]);
+                pos += n;
+                left -= n;
+            }
+            try writer.end();
+        } else try req.respond(res.body, .{ .status = res.status, .extra_headers = res.headers.items });
         if (!req.head.keep_alive) return;
     }
 }
@@ -196,6 +224,11 @@ pub fn main(init: std.process.Init) !void {
     var data_dir: ?S = null;
     var runtime_dir: ?S = null;
     var credentials: ?signing.Credentials = null;
+    var max_store_bytes: ?usize = 512 * 1024 * 1024;
+    var max_entries: ?usize = 100_000;
+    var max_body_bytes: usize = 16 * 1024 * 1024;
+    var max_multipart_bytes: usize = 64 * 1024 * 1024;
+    var disk_storage = false;
     var i: usize = if (args.len > 1 and eq(args[1], "serve")) 2 else 1;
     while (i < args.len) : (i += 1) {
         if (eq(args[i], "--help") or eq(args[i], "-h") or eq(args[i], "-help")) {
@@ -209,6 +242,11 @@ pub fn main(init: std.process.Init) !void {
                 \\                           Set REGION127_ACCESS_KEY_ID and REGION127_SECRET_ACCESS_KEY together.
                 \\  -allow-local-runtimes    Run trusted provided.* Lambda programs as your user on Linux
                 \\                           Uploaded code has host access. Enable only for trusted clients.
+                \\  -store-limit-mb N        Retained-store ceiling in MiB (0 disables, default 512)
+                \\  -max-entries N           Retained entry ceiling (0 disables, default 100000)
+                \\  -max-body-mb N           Request body ceiling in MiB (1 to 1024, default 16)
+                \\  -multipart-limit-mb N    Assembled multipart ceiling in MiB (1 to 1024, default 64)
+                \\  -disk-storage            Keep large retained values in files under -data-dir
                 \\
             , .{});
             return;
@@ -224,6 +262,10 @@ pub fn main(init: std.process.Init) !void {
             runtime_dir = temp;
             continue;
         }
+        if (eq(args[i], "-disk-storage")) {
+            disk_storage = true;
+            continue;
+        }
         if (i + 1 >= args.len) return error.MissingArgument;
         const value = args[i + 1];
         if (eq(args[i], "-addr") and starts(value, "127.0.0.1:")) {
@@ -233,6 +275,21 @@ pub fn main(init: std.process.Init) !void {
             if (pool.timeout_ms < 100 or pool.timeout_ms > 300000) return error.InvalidTimeout;
         } else if (eq(args[i], "-data-dir") and value.len > 0) {
             data_dir = value;
+        } else if (eq(args[i], "-store-limit-mb")) {
+            const mb = try std.fmt.parseInt(usize, value, 10);
+            if (mb > 1024 * 1024) return error.InvalidStoreLimit;
+            max_store_bytes = if (mb == 0) null else mb * 1024 * 1024;
+        } else if (eq(args[i], "-max-entries")) {
+            const count = try std.fmt.parseInt(usize, value, 10);
+            max_entries = if (count == 0) null else count;
+        } else if (eq(args[i], "-max-body-mb")) {
+            const mb = try std.fmt.parseInt(usize, value, 10);
+            if (mb < 1 or mb > 1024) return error.InvalidBodyLimit;
+            max_body_bytes = mb * 1024 * 1024;
+        } else if (eq(args[i], "-multipart-limit-mb")) {
+            const mb = try std.fmt.parseInt(usize, value, 10);
+            if (mb < 1 or mb > 1024) return error.InvalidMultipartLimit;
+            max_multipart_bytes = mb * 1024 * 1024;
         } else return error.InvalidArgument;
         i += 1;
     }
@@ -247,6 +304,11 @@ pub fn main(init: std.process.Init) !void {
         .data_dir = data_dir,
         .runtime_dir = runtime_dir,
         .credentials = credentials,
+        .max_store_bytes = max_store_bytes,
+        .max_entries = max_entries,
+        .max_body_bytes = max_body_bytes,
+        .max_multipart_bytes = max_multipart_bytes,
+        .disk_storage = disk_storage,
     });
     defer emulator.deinit();
     const db = &emulator.store;

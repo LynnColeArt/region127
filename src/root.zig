@@ -22,6 +22,16 @@ pub const Options = struct {
     /// Enabling host execution of uploaded Linux programs is for trusted code only.
     runtime_dir: ?S = null,
     credentials: ?signing.Credentials = null,
+    /// Retained-store ceilings. A null value removes that ceiling.
+    max_store_bytes: ?usize = 512 * 1024 * 1024,
+    max_entries: ?usize = 100_000,
+    max_body_bytes: usize = 16 * 1024 * 1024,
+    max_multipart_bytes: usize = 64 * 1024 * 1024,
+    /// Keep large retained values in files under data_dir instead of the
+    /// retained heap. S3 bodies are also streamed from those files. Requires
+    /// data_dir.
+    disk_storage: bool = false,
+    blob_threshold: usize = 1024 * 1024,
 };
 
 /// Move into one stable location before use. Do not copy a live instance.
@@ -61,7 +71,16 @@ pub const Emulator = struct {
         }
         var self = Emulator{
             .io = io,
-            .store = .{ .port = options.port, .map = .init(owner.allocator()) },
+            .store = .{
+                .port = options.port,
+                .map = .init(owner.allocator()),
+                .io = io,
+                .max_retained_bytes = options.max_store_bytes,
+                .max_entries = options.max_entries,
+                .max_body_bytes = options.max_body_bytes,
+                .max_multipart_bytes = options.max_multipart_bytes,
+                .blob_threshold = options.blob_threshold,
+            },
             .config = std.heap.ArenaAllocator.init(c.heap),
             .owner = owner,
         };
@@ -84,9 +103,19 @@ pub const Emulator = struct {
         if (options.data_dir) |dir| {
             if (dir.len == 0) return error.InvalidDataDirectory;
             try std.Io.Dir.cwd().createDirPath(io, dir);
+            if (options.disk_storage) {
+                const blobs = try c.join(a, &.{ dir, ".s3-blobs" });
+                try std.Io.Dir.cwd().createDirPath(io, blobs);
+                var folder = try std.Io.Dir.cwd().openDir(io, blobs, .{ .iterate = true });
+                defer folder.close(io);
+                var it = folder.iterate();
+                while (try it.next(io)) |item| if (item.kind == .file)
+                    folder.deleteFile(io, item.name) catch {};
+                self.store.blob_dir = blobs;
+            }
             self.store.snapshot = try c.Store.snapshotPath(a, io, dir);
             try self.store.restore(io);
-        }
+        } else if (options.disk_storage) return error.DiskStorageRequiresDataDirectory;
         self.store.live = true;
         return self;
     }
@@ -104,8 +133,21 @@ pub const Emulator = struct {
     /// Use one arena per request. Its input slices and arena must stay valid
     /// through response consumption. The emulator owns all retained state.
     pub fn request(self: *Emulator, arena: c.A, r: Request) !Response {
-        if (r.body.len > 16 * 1024 * 1024) return c.failure(arena, .payload_too_large, "EntityTooLarge");
-        return router.route(r, &self.store, arena, self.io);
+        if (r.body.len > self.store.max_body_bytes) return c.failure(arena, .payload_too_large, "EntityTooLarge");
+        var response = try router.route(r, &self.store, arena, self.io);
+        if (response.file) |fb| {
+            defer fb.file.close(self.io);
+            if (r.method == .HEAD) {
+                response.file = null;
+                return response;
+            }
+            const bytes = try arena.alloc(u8, fb.len);
+            const read = try fb.file.readPositionalAll(self.io, bytes, fb.offset);
+            if (read != fb.len) return error.ShortRead;
+            response.body = bytes;
+            response.file = null;
+        }
+        return response;
     }
 
     /// Register or replace an in-process Lambda runtime. The callback must

@@ -13,13 +13,14 @@ bucket: S,
 key: S,
 id: S,
 now: i64,
+io: c.Io,
 
 pub fn init(db: *c.Store, a: A, io: c.Io, r: c.Request) !Context {
     var components = std.mem.splitScalar(u8, r.path, '/');
     const bucket = components.first();
     const key = components.rest();
     if ((bucket.len == 0 and r.path.len != 0) or !xml.validText(r.path)) return error.InvalidArgument;
-    return .{ .db = db, .a = a, .r = r, .bucket = bucket, .key = key, .id = try c.join(a, &.{ "s3", bucket, key }), .now = c.Io.Timestamp.now(io, .real).toMilliseconds() };
+    return .{ .db = db, .a = a, .r = r, .bucket = bucket, .key = key, .id = try c.join(a, &.{ "s3", bucket, key }), .now = c.Io.Timestamp.now(io, .real).toMilliseconds(), .io = io };
 }
 pub fn param(self: Context, name: S) !S {
     const value = try c.param(self.a, self.r.query, name);

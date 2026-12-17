@@ -4,8 +4,6 @@ const std = @import("std");
 const c = @import("core.zig");
 const Reader = std.Io.Reader;
 
-pub const max_body = 16 * 1024 * 1024;
-
 pub fn header(line: c.S) !std.http.Header {
     const split = std.mem.findScalar(u8, line, ':') orelse return error.InvalidHeader;
     if (split == 0) return error.InvalidHeader;
@@ -24,7 +22,7 @@ fn readLine(in: *Reader) !c.S {
     return line[0 .. line.len - 2];
 }
 
-pub fn readChunked(in: *Reader, a: c.A) !c.S {
+pub fn readChunked(in: *Reader, a: c.A, limit: usize) !c.S {
     var out: std.ArrayList(u8) = .empty;
     while (true) {
         const raw = try readLine(in);
@@ -34,7 +32,7 @@ pub fn readChunked(in: *Reader, a: c.A) !c.S {
         for (hex) |ch| if (!std.ascii.isHex(ch)) return error.InvalidChunk;
         const n = std.fmt.parseInt(usize, hex, 16) catch return error.TooLarge;
         if (n == 0) break;
-        if (n > max_body - out.items.len) return error.TooLarge;
+        if (n > limit - out.items.len) return error.TooLarge;
         try in.appendExact(a, &out, n);
         if (!c.eq(try in.take(2), "\r\n")) return error.InvalidChunk;
     }

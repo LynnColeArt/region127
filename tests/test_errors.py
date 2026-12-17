@@ -1,6 +1,7 @@
 """Compare valid empty requests, missing required fields and unknown targets."""
 import json
-from operations import REQUIRED
+import os
+from operations import EXTRA, REQUIRED
 from support import Case, TARGETS
 
 
@@ -12,6 +13,8 @@ DEFAULT = {
     "kinesis": "ResourceNotFoundException",
     "sfn": "ExecutionDoesNotExist",
     "s3vectors": "ResourceNotFoundException",
+    "logs": "InvalidParameterException",
+    "metrics": "InvalidParameterValue",
 }
 EXCEPTIONS = {
     "ddb": {"UnknownOp": "UnknownOperationException"},
@@ -36,13 +39,26 @@ EXCEPTIONS = {
         "QueryVectors": "ValidationException", "SearchVectors": "ValidationException",
         "UnknownOp": "UnknownOperationException", "ListVectorBuckets": None,
     },
+    "logs": {
+        "DescribeLogGroups": None, "UnknownOp": "UnknownOperationException",
+    },
+    "metrics": {
+        "ListMetrics": None, "GetMetricStatistics": None, "DescribeAlarms": None,
+        "DeleteAlarms": None, "ListTagsForResource": None, "TagResource": None,
+        "UntagResource": None, "SetAlarmState": "ResourceNotFoundException",
+        "UnknownOp": "UnknownOperationException",
+    },
 }
 
 
 class EmptyRequests(Case):
+    def services(self):
+        return [name for name in TARGETS if not (os.environ.get("REGION127_PARITY") and name in {"logs", "metrics"})]
+
     def test_empty_request_and_unknown_operation(self):
-        for service in TARGETS:
-            for op in [*REQUIRED[service].split(), "UnknownOp"]:
+        for service in self.services():
+            required = REQUIRED[service] if service in REQUIRED else EXTRA[service]
+            for op in [*required.split(), "UnknownOp"]:
                 with self.subTest(service=service, operation=op):
                     error = EXCEPTIONS[service].get(op, DEFAULT[service])
                     if not error:
@@ -54,7 +70,8 @@ class EmptyRequests(Case):
                         self.assertIsInstance(doc["message"], str)
 
     def test_missing_and_unknown_targets(self):
-        for service, target in TARGETS.items():
+        for service in self.services():
+            target = TARGETS[service]
             for method, body in (("POST", "{}"), ("POST", "{"), ("GET", None)):
                 headers = {"Content-Type": "application/x-amz-json-1.0"}
                 if body != "{}":

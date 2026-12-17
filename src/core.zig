@@ -37,11 +37,20 @@ pub const Response = struct {
     mime: S = "application/xml",
     etag: ?S = null,
     range: ?S = null,
+    /// A retained object body that is already open. The handler opens the
+    /// blob while the store lock is held, so an overwrite or delete cannot
+    /// remove the bytes before the response is written. The caller closes it.
+    file: ?FileBody = null,
 
     pub fn add(self: *Response, a: A, name: S, value: S) !void {
         if (name.len == 0 or std.mem.findAny(u8, name, "\r\n: ") != null or std.mem.findAny(u8, value, "\r\n") != null) return error.InvalidHeader;
         try self.headers.append(a, .{ .name = name, .value = value });
     }
+};
+pub const FileBody = struct {
+    file: Io.File,
+    offset: usize = 0,
+    len: usize,
 };
 pub const Entry = struct {
     data: S,
@@ -49,6 +58,12 @@ pub const Entry = struct {
     // The vector index owns typed coordinates alongside the metadata. The
     // same journal and byte budget cover both parts of an update.
     coordinates: []const f32 = &.{},
+    // Large retained values can live in a file-backed read-only mapping
+    // instead of the retained heap. `data` points at the mapping when `map`
+    // is set.
+    map: ?Io.File.MemoryMap = null,
+    blob: ?S = null,
+    size: usize = 0,
     modified_ms: i64 = 0,
     tag: [40]u8 = undefined,
     len: usize = 0,
@@ -61,12 +76,10 @@ pub const Entry = struct {
         return self.tag[0..self.len];
     }
     fn bytes(self: Entry) usize {
-        return self.data.len + self.mime.len + self.coordinates.len * @sizeOf(f32);
-    }
-    fn free(self: Entry, owner: A) void {
-        owner.free(self.coordinates);
-        owner.free(self.data);
-        owner.free(self.mime);
+        // File-backed bytes are not part of the retained heap. Keep the path
+        // and metadata in the budget so the map itself still has a ceiling.
+        const stored = if (self.map == null) self.data.len else 0;
+        return stored + self.mime.len + self.coordinates.len * @sizeOf(f32) + (if (self.blob) |p| p.len else 0);
     }
 };
 pub const Store = struct {
@@ -82,6 +95,17 @@ pub const Store = struct {
     sqs_region: S = "us-east-1",
     credentials: ?@import("signing.zig").Credentials = null,
     runtime_dir: ?S = null,
+    // Retained-store limits. A null limit is unlimited; tests and embedders
+    // can opt out of the default ceiling without changing the data model.
+    max_retained_bytes: ?usize = 512 * 1024 * 1024,
+    max_entries: ?usize = 100_000,
+    max_body_bytes: usize = 16 * 1024 * 1024,
+    max_multipart_bytes: usize = 64 * 1024 * 1024,
+    // Optional disk backing for large S3 object and part bodies.
+    io: Io = undefined,
+    blob_dir: ?S = null,
+    blob_threshold: usize = 1024 * 1024,
+    blob_seq: u64 = 0,
     active_runtimes: std.atomic.Value(u32) = .init(0),
     runtime_jobs: Io.Group = .init,
     runners: std.StringHashMapUnmanaged(@import("lambda_runner.zig").Callback) = .empty,
@@ -135,10 +159,10 @@ pub const Store = struct {
         if (commit) {
             for (log.changes.items) |change| switch (change) {
                 .inserted => {},
-                .replaced => |r| r.old.free(self.map.allocator),
+                .replaced => |r| self.freeEntry(r.old),
                 .removed => |r| {
                     self.map.allocator.free(r.key);
-                    r.old.free(self.map.allocator);
+                    self.freeEntry(r.old);
                 },
             };
             return;
@@ -150,11 +174,11 @@ pub const Store = struct {
                 .inserted => |key| {
                     const kv = self.map.fetchRemove(key).?;
                     self.map.allocator.free(kv.key);
-                    kv.value.free(self.map.allocator);
+                    self.freeEntry(kv.value);
                 },
                 .replaced => |r| {
                     const entry = self.map.getPtr(r.key).?;
-                    entry.free(self.map.allocator);
+                    self.freeEntry(entry.*);
                     entry.* = r.old;
                 },
                 .removed => |r| self.map.putAssumeCapacityNoClobber(r.key, r.old),
@@ -266,9 +290,49 @@ pub const Store = struct {
         var it = self.map.iterator();
         while (it.next()) |e| {
             self.map.allocator.free(e.key_ptr.*);
-            e.value_ptr.free(self.map.allocator);
+            self.freeEntry(e.value_ptr.*);
         }
         self.map.deinit();
+    }
+    fn freeEntry(self: *Store, entry: Entry) void {
+        if (entry.map) |mapped| {
+            var mm = mapped;
+            mm.destroy(self.io);
+        }
+        if (entry.blob) |path| {
+            Io.Dir.cwd().deleteFile(self.io, path) catch {};
+            self.map.allocator.free(path);
+        }
+        if (entry.map == null) self.map.allocator.free(entry.data);
+        self.map.allocator.free(entry.mime);
+        self.map.allocator.free(entry.coordinates);
+    }
+    fn limited(limit: ?usize, value: usize) bool {
+        return if (limit) |maximum| value > maximum else false;
+    }
+    fn spillable(self: *const Store, len: usize) bool {
+        return self.blob_dir != null and len >= self.blob_threshold;
+    }
+    const Blob = struct { path: S, map: Io.File.MemoryMap };
+    fn spillBlob(self: *Store, bytes: S) !Blob {
+        const owner = self.map.allocator;
+        const seq = self.blob_seq;
+        self.blob_seq += 1;
+        const path = try fmt(owner, "{s}/{d}", .{ self.blob_dir.?, seq });
+        errdefer owner.free(path);
+        var file = try Io.Dir.cwd().createFile(self.io, path, .{ .read = true });
+        var closed = false;
+        defer if (!closed) file.close(self.io);
+        try file.writePositionalAll(self.io, bytes, 0);
+        var mapped = try Io.File.MemoryMap.create(self.io, file, .{
+            .len = bytes.len,
+            .protection = .{ .read = true, .write = false },
+            .populate = false,
+        });
+        errdefer mapped.destroy(self.io);
+        file.close(self.io);
+        closed = true;
+        return .{ .path = path, .map = mapped };
     }
     pub fn put(self: *Store, k: S, d: S, mime: S) !void {
         try self.storeEntry(k, d, mime, &.{});
@@ -280,17 +344,34 @@ pub const Store = struct {
     fn storeEntry(self: *Store, k: S, d: S, mime: S, values: []const f32) !void {
         const existing = self.map.getEntry(k);
         const prior = if (existing) |old| k.len + old.value_ptr.bytes() else 0;
-        const total = self.retained - prior + k.len + d.len + mime.len + values.len * @sizeOf(f32);
-        if (total > 512 * 1024 * 1024 or (existing == null and self.map.count() >= 100000)) return error.StoreFull;
+        const base = self.retained - prior + k.len + mime.len + values.len * @sizeOf(f32);
+        const spill = self.spillable(d.len);
+        if ((!spill and limited(self.max_retained_bytes, base + d.len)) or
+            (existing == null and if (self.max_entries) |maximum| self.map.count() >= maximum else false)) return error.StoreFull;
         try self.reserveChange();
         const owner = self.map.allocator;
-        const data = try owner.dupe(u8, d);
-        errdefer owner.free(data);
+        var blob: ?Blob = if (spill) try self.spillBlob(d) else null;
+        errdefer if (blob) |b| {
+            var mapped = b.map;
+            mapped.destroy(self.io);
+            owner.free(b.path);
+        };
+        const total = base + (if (blob) |b| b.path.len else d.len);
+        if (limited(self.max_retained_bytes, total)) return error.StoreFull;
+        const data = if (blob) |b| b.map.memory else try owner.dupe(u8, d);
+        errdefer if (blob == null) owner.free(data);
         const typ = try owner.dupe(u8, mime);
         errdefer owner.free(typ);
         const coords = try owner.dupe(f32, values);
         errdefer owner.free(coords);
-        var entry = Entry{ .data = data, .mime = typ, .coordinates = coords };
+        var entry = Entry{
+            .data = data,
+            .mime = typ,
+            .coordinates = coords,
+            .map = if (blob) |b| b.map else null,
+            .blob = if (blob) |b| b.path else null,
+            .size = d.len,
+        };
         if (starts(k, "s3/") or starts(k, "part/")) {
             var hash: [16]u8 = undefined;
             std.crypto.hash.Md5.hash(d, &hash, .{});
@@ -302,7 +383,7 @@ pub const Store = struct {
         if (existing) |old| {
             if (self.journal) |*log| {
                 log.changes.appendAssumeCapacity(.{ .replaced = .{ .key = old.key_ptr.*, .old = old.value_ptr.* } });
-            } else old.value_ptr.free(owner);
+            } else self.freeEntry(old.value_ptr.*);
             old.value_ptr.* = entry;
         } else {
             const key = try owner.dupe(u8, k);
@@ -310,6 +391,7 @@ pub const Store = struct {
             try self.map.putNoClobber(key, entry);
             if (self.journal) |*log| log.changes.appendAssumeCapacity(.{ .inserted = key });
         }
+        blob = null;
         if (durable) self.dirty = true;
         self.retained = total;
     }
@@ -325,6 +407,9 @@ pub const Store = struct {
     pub fn get(self: *Store, k: S) ?S {
         return (self.map.get(k) orelse return null).data;
     }
+    pub fn openBlob(self: *Store, path: S) !Io.File {
+        return Io.Dir.cwd().openFile(self.io, path, .{});
+    }
     pub fn remove(self: *Store, k: S) !void {
         try self.reserveChange();
         if (self.map.fetchRemove(k)) |old| {
@@ -332,7 +417,7 @@ pub const Store = struct {
             self.retained -= old.key.len + old.value.bytes();
             if (self.journal) |*log| log.changes.appendAssumeCapacity(.{ .removed = .{ .key = old.key, .old = old.value } }) else {
                 self.map.allocator.free(old.key);
-                old.value.free(self.map.allocator);
+                self.freeEntry(old.value);
             }
         }
     }
@@ -573,6 +658,47 @@ test "journal rolls back inserts, overwrites and deletes in reverse order" {
             try std.testing.expectEqual(200, db.map.count());
         }
     }
+}
+
+test "store limits are configurable and may be disabled" {
+    var db = Store{ .max_retained_bytes = 8, .max_entries = 1 };
+    defer db.deinit();
+    try db.save("a", "12345");
+    try std.testing.expectError(error.StoreFull, db.save("b", "12345"));
+    try std.testing.expectError(error.StoreFull, db.save("a", "123456789"));
+    db.max_retained_bytes = null;
+    db.max_entries = null;
+    try db.save("b", "12345");
+    try db.save("a", "123456789");
+    try std.testing.expectEqualStrings("123456789", db.get("a").?);
+}
+
+test "disk-backed S3 entries leave the retained heap and remove their files" {
+    const t = std.testing;
+    var tmp = t.tmpDir(.{});
+    defer tmp.cleanup();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const folder = try join(a, &.{ ".zig-cache", "tmp", &tmp.sub_path, "blobs" });
+    try Io.Dir.cwd().createDirPath(t.io, folder);
+    var db = Store{ .io = t.io, .blob_dir = folder, .blob_threshold = 1 };
+    defer db.deinit();
+    const payload = "abcdefghijkl";
+    try db.put("s3/bucket/key", payload, "text/plain");
+    const entry = db.map.get("s3/bucket/key").?;
+    try t.expect(entry.map != null);
+    try t.expect(entry.blob != null);
+    try t.expect(entry.size == payload.len);
+    try t.expect(entry.data.len == payload.len);
+    try t.expect(db.retained == "s3/bucket/key".len + "text/plain".len + entry.blob.?.len);
+    try t.expectEqualStrings(payload, db.get("s3/bucket/key").?);
+    const path = try a.dupe(u8, entry.blob.?);
+    try db.remove("s3/bucket/key");
+    try t.expectError(error.FileNotFound, Io.Dir.cwd().openFile(t.io, path, .{}));
+    try db.save("ddb/large", payload);
+    try t.expect(db.map.get("ddb/large").?.map != null);
+    try t.expectEqualStrings(payload, db.get("ddb/large").?);
 }
 
 /// Accept standard and URL-safe tokens, with or without padding.

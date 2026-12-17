@@ -10,6 +10,12 @@ Region 127 now uses [a checked allocator per emulator](src/root.zig) for the map
 
 [The stress client](tests/soak.py) starts a fresh server and uses eight workers. A batch opens new connections and runs 128 cycles per worker. Each cycle uses 23 requests across S3, DynamoDB, SQS, S3 Vectors, Kinesis, EventBridge, Lambda and Step Functions. The client checks the returned object bytes, documents, receipts, vector coordinates, records, rules, invocation results and completed execution output. Blob sizes rotate through 1, 16, 64 and 256 KiB. Each worker reuses resource names. The measurements exclude setup requests.
 
+## Configurable ceilings and disk-backed values
+
+The retained-store ceiling and entry ceiling are now configuration, not constants. `-store-limit-mb 0` and `-max-entries 0` remove them for a workload that needs more than the defaults, and `-max-body-mb` and `-multipart-limit-mb` control the request-side buffers. The defaults remain 512 MiB, 100,000 entries, 16 MiB and 64 MiB.
+
+`-disk-storage` (with `-data-dir`) writes retained values of at least 1 MiB into `.s3-blobs` and maps them read-only. Mapped bytes leave the retained heap and are not charged to the store ceiling; `GetObject` streams from the open file instead of copying the object into the request arena. The store deletes a blob when its entry is replaced or removed, and clears stale files when a new server starts. S3 state remains volatile, like the rest of the S3 index. The other services still use mapped files for their large values, but their responses copy the value into the request arena.
+
 | ReleaseSafe server | Batches | Verified requests | Object bytes written | After setup | After first batch | After last batch | Peak |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | [Original allocator](tests/soak-before-allocator.csv) | 16 | 376,832 | 1,413,480,448 | 2,860 | 5,888 | 21,388 | 22,840 |
@@ -23,11 +29,11 @@ The four memory columns are in KiB, sampled from `VmRSS` and `VmHWM` in `/proc/P
 
 ## Ownership and failure tests
 
-- Debug and ReleaseSafe each passed 43 Zig tests with the Go error fixtures supplied. Normal tests use `std.testing.allocator` for leak checks. An [allocation test](src/allocation_test.zig) compares requested bytes, retained bytes and entry count before and after every delete while rotating the blob sizes above.
+- Debug and ReleaseSafe each passed 46 Zig tests with the Go error fixtures supplied. Normal tests use `std.testing.allocator` for leak checks. An [allocation test](src/allocation_test.zig) compares requested bytes, retained bytes and entry count before and after every delete while rotating the blob sizes above.
 - Two concurrent writers replace an S3 object while a reader checks that the body, MD5 ETag, MIME type and metadata belong to the same version. A held response is checked again after destroying the store. Other tests release the request arena before reading stored values, or delete a Lambda function before its asynchronous invocation has finished.
 - [Journal tests](src/core.zig) exercise rollback and release at each allocation failure. [Eight failure-injection tests](src/allocation_test.zig) cover one mutating request per service. Failed requests must preserve the prior data. [Integration tests](tests/robustness.py) include concurrent transaction readers, response transmission during overwrite and malformed inputs.
-- Valgrind Memcheck 3.22.0 ran all 43 tests with its default scheduler, then repeated them with fair scheduling. Each pass reported zero errors, zero suppressions, 1,264 intercepted allocations, 1,264 frees and zero live bytes at exit. The instrumented tests link libc to expose store backing allocations and repeat the store failure-injection trial directly on the C allocator. Valgrind's malloc totals cover intercepted allocations. They exclude allocations served entirely inside Zig arenas or direct memory mappings.
-- ThreadSanitizer ran all 43 tests and an instrumented HTTP server with eight workers, three batches and eight cycles per worker. It reported no races in those tests. The HTTP exercise checked 4,416 requests. Sanitizer builds are separate from the shipped executable and all performance measurements.
+- Valgrind Memcheck 3.22.0 ran all 46 tests with its default scheduler, then repeated them with fair scheduling. Each pass reported zero errors, zero suppressions, 1,264 intercepted allocations, 1,264 frees and zero live bytes at exit. The instrumented tests link libc to expose store backing allocations and repeat the store failure-injection trial directly on the C allocator. Valgrind's malloc totals cover intercepted allocations. They exclude allocations served entirely inside Zig arenas or direct memory mappings.
+- ThreadSanitizer ran all 46 tests and an instrumented HTTP server with eight workers, three batches and eight cycles per worker. It reported no races in those tests. The HTTP exercise checked 4,416 requests. Sanitizer builds are separate from the shipped executable and all performance measurements.
 
 ### Isolating the loopback warning
 
