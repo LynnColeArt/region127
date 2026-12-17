@@ -1,5 +1,32 @@
 # Region 127, Flocigo and Floci benchmarks
 
+The December 17, 2026 measurements describe ReleaseSafe `3f6db24` (the [v0.2.0](https://github.com/LynnColeArt/region127/releases/tag/v0.2.0) build, with durable S3 and EventBridge schedule work). They ran on the same shared desktop as the [December 13 study](#region-127-flocigo-and-floci-benchmarks-1), with `COUNT=12000` and six rounds per comparison. As there, the harness ran each server without a data directory, so the numbers exercise the request path with volatile storage. The committed raw matrix is [bench/results-0.2.0.csv](bench/results-0.2.0.csv) and the chart is [bench/comparison-0.2.0.svg](bench/comparison-0.2.0.svg).
+
+**Zig led Go in 25 of 26 throughput medians and the JVM edition in 24 of 24.** The ReleaseSafe executable grew to 1.89 MiB, 80.1% smaller than the stripped Go executable, while the first successful request stayed at 2.31 ms with a 2.30 MiB initial RSS.
+
+- **Consistency.** Zig beat Go in 145 of 156 paired runs and the JVM in 142 of 144. Host busy ranged from 64.51% to 82.67%. The S3 Vectors cases ran on Zig and Go only; the JVM returned 404 there, as in December.
+- **Largest gap.** The eight-client DynamoDB query again favored Zig by 7.53× (21,457 versus 2,849 queries/s), in every round.
+- **Closest result.** A single SQS client favored Go by 3% (0.97× median, 2,598 versus 2,684 cycles/s), with Go ahead in all six rounds — within the shared-host variation, as in December. With eight clients the cycle favored Zig by 1.16×.
+- **Tail latency.** Zig had the lower median p50, p95 and p99 in every comparison, on this and the December study.
+- **Sizes and memory.** Go measured 9.48 MiB (as in December); the JVM application stayed at 82.53 MiB. Zig's initial RSS was 2.30 MiB and its final RSS 8.60 MiB. The Java native edition was not rebuilt for 0.2.0; its December results remain recorded below.
+
+| Compared with | Higher median throughput | Led every round | Faster paired runs | Lower p50 | Lower p95 | Lower p99 | Throughput ratio range |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Go | 25/26 | 19/26 | 145/156 | 25/26 | 26/26 | 26/26 | 0.97–7.53× |
+| Java JVM | 24/24 | 22/24 | 142/144 | 24/24 | 24/24 | 24/24 | 1.11–2.92× |
+
+| Build | Bytes | MiB | First successful request | Initial RSS | Final RSS | Peak RSS | Host busy range |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Zig | 1,978,008 | 1.89 | 2.31 ms | 2.30 MiB | 8.60 MiB | 8.84 MiB | 64.51–82.67% |
+| Go | 9,945,250 | 9.48 | 3.37 ms | 9.22 MiB | 88.12 MiB | 88.87 MiB | 65.05–78.13% |
+| Java JVM | 86,537,790 | 82.53 | 1,971.15 ms | 278.13 MiB | 550.63 MiB | 592.79 MiB | 68.43–81.15% |
+
+![Throughput ratios and ranges of paired rounds for 0.2.0](bench/comparison-0.2.0.svg)
+
+The dots show ratios of medians; each line spans the smallest to largest ratio from individual paired rounds; points near 1× deserve caution on this shared host. Reproduce with the commands in [Reproduce](#reproduce), plus the environment used here: the Zig, Go and Python caches redirected to writable directories and `GOFLAGS=-buildvcs=false`, and a resumable `BENCH_STATE`.
+
+## December 13, 2026 measurements
+
 The December 13, 2026 measurements predate the rename to Region 127. The comparisons describe the original binaries. See the [renamed build](#region-127-build-check) for the current executable size. The S3 workload ran against volatile storage; current builds persist S3 bodies under `-data-dir` by default (`-s3-volatile` restores the measured behavior), and the request path of the benchmark harness ran without a data directory, so the measured request handling is unchanged.
 
 **Region 127 had the smallest artifact and the highest median throughput in every shared case on this machine.** The ReleaseSafe executable was 1.40 MiB, 85.3% smaller than the stripped Go executable. The JVM application was 82.53 MiB before adding a JDK. The native Java executable was 151.06 MiB. Both Java editions include many services outside the [Flocigo port](PARITY.md).
