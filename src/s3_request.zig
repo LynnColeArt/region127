@@ -46,6 +46,7 @@ fn decimal(raw: S) ?usize {
 pub fn store(self: Context, id: S, bytes: S, mime: S) !void {
     try self.db.put(id, bytes, mime);
     self.db.map.getPtr(id).?.modified_ms = self.now;
+    if (self.db.s3_dir != null) try self.db.saveS3Index(self.a, id);
 }
 pub fn remove(self: Context, id: S) !void {
     try self.db.remove(id);

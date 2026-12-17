@@ -229,6 +229,7 @@ pub fn main(init: std.process.Init) !void {
     var max_body_bytes: usize = 16 * 1024 * 1024;
     var max_multipart_bytes: usize = 64 * 1024 * 1024;
     var disk_storage = false;
+    var s3_volatile = false;
     var i: usize = if (args.len > 1 and eq(args[1], "serve")) 2 else 1;
     while (i < args.len) : (i += 1) {
         if (eq(args[i], "--help") or eq(args[i], "-h") or eq(args[i], "-help")) {
@@ -236,7 +237,8 @@ pub fn main(init: std.process.Init) !void {
                 \\Region 127 | Local AWS emulator
                 \\Usage: region127 [serve] [options]
                 \\  -addr 127.0.0.1:PORT     Listen on loopback (default 9000, 0 chooses a free port)
-                \\  -data-dir PATH           Save DynamoDB tables and EventBridge buses and rules
+                \\  -data-dir PATH           Persist DynamoDB, EventBridge and S3 state
+                \\  -s3-volatile             Keep S3 objects in memory even with -data-dir
                 \\  -io-timeout-ms N         Socket timeout in milliseconds (100 to 300000, default 15000)
                 \\  -verify-signatures       Check fixture signatures (default credentials test/test)
                 \\                           Set REGION127_ACCESS_KEY_ID and REGION127_SECRET_ACCESS_KEY together.
@@ -264,6 +266,10 @@ pub fn main(init: std.process.Init) !void {
         }
         if (eq(args[i], "-disk-storage")) {
             disk_storage = true;
+            continue;
+        }
+        if (eq(args[i], "-s3-volatile")) {
+            s3_volatile = true;
             continue;
         }
         if (i + 1 >= args.len) return error.MissingArgument;
@@ -309,6 +315,7 @@ pub fn main(init: std.process.Init) !void {
         .max_body_bytes = max_body_bytes,
         .max_multipart_bytes = max_multipart_bytes,
         .disk_storage = disk_storage,
+        .s3_volatile = s3_volatile,
     });
     defer emulator.deinit();
     const db = &emulator.store;
@@ -366,7 +373,7 @@ test "DynamoDB and EventBridge snapshots restore across store lifetimes" {
     try std.testing.expectEqualStrings("[\"pk\",\"\"]", db.get("ddb/example").?);
     try std.testing.expectEqualStrings("{\"pk\":{\"S\":\"1\"}}", db.get("item/example/key").?);
     try std.testing.expectEqualStrings("{\"Name\":\"test\"}", db.get("bus/test").?);
-    try std.testing.expect(db.get("bucket/volatile") == null);
+    try std.testing.expectEqualStrings("", db.get("bucket/volatile").?);
 }
 
 test {
@@ -378,4 +385,6 @@ test {
     _ = @import("ddb_condition.zig");
     _ = @import("ddb_update.zig");
     _ = @import("lambda.zig");
+    _ = @import("schedule_expr.zig");
+    _ = @import("scheduler.zig");
 }

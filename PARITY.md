@@ -17,12 +17,13 @@ The [matrix](tests/operations.py) requires each of the **101 operation names** b
 | S3 Vectors | 14 | `CreateVectorBucket`, `CreateVectorIndex`, `DeleteVectorBucket`, `DeleteVectorIndex`, `DeleteVectors`, `GetVectorBucket`, `GetVectorIndex`, `GetVectors`, `ListVectorBuckets`, `ListVectorIndexes`, `ListVectors`, `PutVectors`, `QueryVectors`, `SearchVectors` |
 | Lambda | 6 | `CreateFunction`, `DeleteFunction`, `GetFunction`, `DownloadCode`, `Invoke`, `ListFunctions` |
 
-The same **58 scenarios** produced **1,441 matched responses from each server** per build mode. This includes happy paths, errors, empty JSON requests, paging, restarts, timeouts and asynchronous work. [The differential test](tests/parity.py) starts fresh processes, checks fixture assertions and compares the response records within each test.
+The same **56 shared scenarios** produced **1,435 matched responses from each server** per build mode. This includes happy paths, errors, empty JSON requests, paging, restarts, timeouts and asynchronous work. [The differential test](tests/parity.py) starts fresh processes, checks fixture assertions and compares the response records within each test.
 
 - It compares service, operation, method, HTTP status, application headers and decoded bodies. Generated identifiers, clocks, host addresses, temporary filenames and opaque tokens are normalized. Tests use returned handles to fetch subsequent pages, read messages or finish uploads.
 - JSON object field order is immaterial. The comparison decodes embedded JSON in selected fields and rounds floating-point responses to six decimal places. XML comparison uses local element names and values, preserving repeated-element order. It ignores namespace spelling, attributes and the order between unrelated siblings.
 - Other payloads compare by byte length and SHA-256. For Lambda output containing the generated request ID, the fixture checks the actual value before normalization. Timeout log text can vary by host.
 - Transport headers such as `Date` and `Content-Length` are excluded from the cross-server comparison. [Transport tests](tests/transport.py) separately cover byte framing, pipelining, keep-alive, deadlines and invalid requests. Concurrent completions can arrive in a different order, so the comparison uses counts of records per test.
+- A few behaviors are deliberate Zig extensions with no Flocigo counterpart: durable S3 and rule targets, and scheduled-rule delivery. The shared tests omit those restart rows symmetrically while parity runs (the `REGION127_PARITY` skip) and the Zig-only suites, listed in [the verification table](#verification), pin them.
 
 Two [client workflows](tests/test_workflow.py) exercise shared state in a single process. One publishes an object through all eight services, uses the same resource name in each and verifies which data persists across restart. The client relays a matching event to SQS. It decodes the Step Functions output and serializes that JSON with sorted keys before requiring a byte-exact Kinesis round trip. The other applies 256 generated writes, reads, copies and deletes to S3 and a DynamoDB catalog. It checks the results against an independent model, including the two different sort orders, paged queries and a rejected self-copy.
 
@@ -40,7 +41,7 @@ Of **626 responses per server**, **608 matched** under the same normalization. F
 | 5 | UpdateItem with `SET title = pk` and different return modes | Syntax error | Copies the attribute and returns the requested fields |
 | 3 | TransactGetItems with a projection and a missing item | HTTP 500 | Returns the projection and an empty entry for the missing item |
 
-Together the suites compare **2,067 HTTP responses per server per build mode**. **2,049** match and **18** have explicit differing expectations. These counts describe the selected fixtures. They do not estimate the probability of compatibility with an arbitrary AWS application.
+Together the suites compare **2,061 HTTP responses per server per build mode**. **2,043** match and **18** have explicit differing expectations. These counts describe the selected fixtures. They do not estimate the probability of compatibility with an arbitrary AWS application.
 
 ## SDK and Flocigo routes
 
@@ -64,17 +65,17 @@ The SDK examples in [Python](tests/sdk.py) and [Go](tests/go-sdk/sdk_test.go) us
 - **DynamoDB documents** support nested projection and condition paths, attribute-to-attribute updates and projected transactional reads. For example, projecting `title` in `TransactGetItems` can trigger a Go HTTP 500. Zig returns the projected value. Zig also checks non-key values for malformed numbers, duplicate set members, invalid binary encoding and invalid NULL markers before accepting a write. [Regression tests](tests/regressions.py) cover these cases.
 - **SQS** adds JSON protocol support, `GetQueueUrl`, `ListQueues`, `GetQueueAttributes`, `SetQueueAttributes`, `ChangeMessageVisibility`, `PurgeQueue` and `DeleteQueue`. The JSON and Query clients share queues, messages, receipts, delay and visibility state.
 - **S3 Vectors** resumes after the last returned key so a page boundary does not omit the first unreturned item. The tests check replacements, distance ties and sorted results.
-- **Data handling** uses a Zig snapshot and an offline Go importer. The [migration tests](tests/migration.py) build real Go snapshots, verify data after a Zig restart, reject damaged inputs and check that existing files are preserved. Region 127 defaults to volatile storage. It never opens the Go files for live writes.
+- **Data handling** uses a Zig snapshot and an offline Go importer. The [migration tests](tests/migration.py) build real Go snapshots, verify data after a Zig restart, reject damaged inputs and check that existing files are preserved. The default storage is durable: with `-data-dir`, DynamoDB, EventBridge and S3 state survive restarts. `-s3-volatile` keeps S3 objects in memory like before. It never opens the Go files for live writes.
 - **Lambda** requires explicit opt-in before executing a local bootstrap. Its process environment starts from a limited set of variables and the package configuration. The default echo behavior needs no subprocess.
 
 ## Service boundaries
 
 | Service | Scope and limits |
 | --- | --- |
-| S3 | Bucket and object tags, conditional reads, range requests, metadata, copy, multipart operations, bulk deletion and listings. Versioning stores the setting without keeping old object versions. ACL reads report a fixed owner and full control. Configuration writes listed below are compatibility acknowledgements. |
+| S3 | Bucket and object tags, conditional reads, range requests, metadata, copy, multipart operations, bulk deletion and listings. With `-data-dir` the buckets, uploads, object bodies, metadata and tags persist in `s3-objects/` and the snapshot index; empty bodies are stored inline. `-s3-volatile` keeps S3 in memory like earlier releases. Versioning stores the setting without keeping old object versions. ACL reads report a fixed owner and full control. Configuration writes listed below are compatibility acknowledgements. |
 | SQS | Standard queues, binary and string attributes, delay, long polling and receipt handling. Some administrative attributes are metadata only. FIFO ordering groups, deduplication, automatic expiry and redrive processing are outside this implementation. |
 | DynamoDB | Primary and secondary keys, conditions, projections, updates and transactions share an in-memory store. Queries scan and order matching data. Throughput and stream settings are metadata. Capacity metering, a stream consumer API and the entire PartiQL language are outside the implementation. |
-| EventBridge | Buses, rules, event matching, JSON path input selection and templates with local SQS delivery. Schedules are stored without a background scheduler. Targets live for the process lifetime. The CLI accepts target ARNs. Outbound HTTP dispatch is available to an embedding application through its own client. |
+| EventBridge | Buses, rules, event matching, JSON path input selection and templates with local SQS delivery. Scheduled rules are interpreted by a Zig scheduler: at most once per minute, when an exclusive request crosses a minute bucket, each enabled rule delivers one Scheduled Event to its SQS targets and records the consumed bucket in the snapshot, so restarts never redeliver. Validation of the expression text stays compatible with Flocigo; an expression the scheduler cannot interpret never fires. Rule targets persist with the rest of the state. The CLI accepts target ARNs. Outbound HTTP dispatch is available to an embedding application through its own client. |
 | Kinesis | Record writes and iterator reads with stream and shard metadata. Retention settings do not expire stored records. The resharding endpoints report the reference's informational results without repartitioning stored records. |
 | Step Functions | Synchronous interpreter with a 100-step limit. Both paths support Succeed, Fail, Wait and numeric or equality Choice tests. On `/sfn/`, Pass ignores Result and Next as in Go, so a Pass without End exhausts the step limit. On `/sfn`, Pass honors Result and Next, and Choice also supports typed tests. Task, Map and Parallel advance without invoking services or running branches. StopExecution updates a recorded execution. It cannot interrupt a running Wait. There is no Retry or Catch engine. |
 | Lambda | Inline ZIP uploads, code download, DryRun, synchronous and Event invocations. Unregistered managed runtimes echo the payload. Local Linux `provided.*` execution requires trusted packages. A callback can provide another runtime. |
@@ -100,15 +101,16 @@ The [test runner](tests/check.py) combines the following checks for each Zig bui
 
 | Group | Tests |
 | --- | ---: |
-| Zig unit and ownership checks | 46 |
+| Zig unit and ownership checks | 51 |
 | Cross-library signature test with 128 fixtures | 1 |
-| Shared scenarios against Zig and Go | 58 |
+| Shared scenarios against Zig and Go | 56 |
 | Paired edge cases, one group per service | 8 |
 | Snapshot conversion | 4 |
 | HTTP smoke | 14 |
-| Input and storage safety | 4 |
+| Input and storage safety | 6 |
 | Correctness regressions | 17 |
 | Transport and listener options | 10 |
+| Scheduled EventBridge delivery | 3 |
 | Generated inputs, storage and concurrency | 7 |
 | Additional DynamoDB and SQS operations | 10 |
 | CloudWatch Logs | 5 |
@@ -116,7 +118,7 @@ The [test runner](tests/check.py) combines the following checks for each Zig bui
 | Configurable limits and disk storage | 3 |
 | boto3 | 18 |
 | AWS SDK for Go v2 | 8 |
-| **Total per mode** | **217** |
+| **Total per mode** | **222** |
 
 Unit tests run with Zig's leak-checking allocator, inject allocation failures into store mutations and exercise cross-request data lifetimes. Eight [allocation failure tests](src/allocation_test.zig) fail each allocation in turn during a representative request to each service and check that the original state remains readable afterwards. Integration tests check rollback on snapshot failure, simultaneous transaction readers, overwrites during response transmission, hostile ZIP paths, runtime timeouts, oversized bodies and malformed requests. These checks sample many inputs. They cannot establish equivalence for every request, timing or failure mode.
 

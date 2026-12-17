@@ -4,6 +4,7 @@ const std = @import("std");
 const c = @import("core.zig");
 const targets = @import("event_targets.zig");
 const pattern = @import("event_pattern.zig");
+const scheduler = @import("scheduler.zig");
 const A = c.A;
 const S = c.S;
 const V = c.V;
@@ -72,7 +73,7 @@ fn rulePrefix(a: A, bus: S) !S {
     const component = try std.mem.replaceOwned(u8, a, bus, "/", "%2F");
     return c.join(a, &.{ "rule", component, "" });
 }
-fn targetKey(a: A, rule: S) !S {
+pub fn targetKey(a: A, rule: S) !S {
     return c.join(a, &.{ "targets", rule });
 }
 pub fn create(db: *Store, a: A, io: Io, name: S) !Response {
@@ -105,7 +106,7 @@ fn list(db: *Store, a: A, v: V, prefix: S, buses: bool) !Response {
     }
     return if (buses) c.toJson(a, .{ .EventBuses = items.items, .NextToken = next }) else c.toJson(a, .{ .Rules = items.items, .NextToken = next });
 }
-fn putRule(db: *Store, a: A, v: V, bus: S, k: S) !Response {
+fn putRule(db: *Store, a: A, io: Io, v: V, bus: S, k: S) !Response {
     const name = text(v, "Name");
     const schedule = text(v, "ScheduleExpression");
     const filter = text(v, "EventPattern");
@@ -131,6 +132,9 @@ fn putRule(db: *Store, a: A, v: V, bus: S, k: S) !Response {
         if (value.len > 0) try rule.object.put(a, field, c.string(value));
     }
     try db.save(k, try c.encode(a, rule));
+    // The scheduler anchors a new expression, keeps an unchanged one and
+    // drops state when the rule no longer carries a schedule.
+    try scheduler.reset(db, a, k, schedule, text(old, "ScheduleExpression"), Io.Timestamp.now(io, .real).toSeconds());
     return json(a, .{ .RuleArn = id });
 }
 fn testPattern(a: A, v: V, sdk: bool) !Response {
@@ -225,6 +229,7 @@ fn invoke(db: *Store, a: A, op: Op, v: V, io: Io, sdk: bool) !Response {
             if (eq(bus, "default")) return fault(a, "InvalidOperationException", "The default event bus cannot be deleted.");
             for (try db.keys(a, prefix)) |k| {
                 try db.remove(try targetKey(a, k));
+                try db.remove(try scheduler.stateKey(a, k));
                 try db.remove(k);
             }
             try db.remove(key);
@@ -245,12 +250,13 @@ fn invoke(db: *Store, a: A, op: Op, v: V, io: Io, sdk: bool) !Response {
     }
     const name = text(v, "Name");
     const rule = try std.mem.concat(a, u8, &.{ prefix, name });
-    if (op == .PutRule) return putRule(db, a, v, bus, rule);
+    if (op == .PutRule) return putRule(db, a, io, v, bus, rule);
     var obj = try c.parse(a, db.get(rule) orelse return fault(a, "ResourceNotFoundException", try fmt(a, "Rule {s} does not exist.", .{name})));
     switch (op) {
         .DescribeRule => return json(a, obj),
         .DeleteRule => {
             try db.remove(try targetKey(a, rule));
+            try db.remove(try scheduler.stateKey(a, rule));
             try db.remove(rule);
         },
         .DisableRule, .EnableRule => {

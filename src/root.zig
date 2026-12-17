@@ -32,6 +32,9 @@ pub const Options = struct {
     /// data_dir.
     disk_storage: bool = false,
     blob_threshold: usize = 1024 * 1024,
+    /// Run S3 in memory even with data_dir, like before durable S3 became
+    /// the default. The other services keep their snapshot behavior.
+    s3_volatile: bool = false,
 };
 
 /// Move into one stable location before use. Do not copy a live instance.
@@ -103,6 +106,11 @@ pub const Emulator = struct {
         if (options.data_dir) |dir| {
             if (dir.len == 0) return error.InvalidDataDirectory;
             try std.Io.Dir.cwd().createDirPath(io, dir);
+            if (!options.s3_volatile) {
+                const s3_objects = try c.join(a, &.{ dir, "s3-objects" });
+                try std.Io.Dir.cwd().createDirPath(io, s3_objects);
+                self.store.s3_dir = s3_objects;
+            }
             if (options.disk_storage) {
                 const blobs = try c.join(a, &.{ dir, ".s3-blobs" });
                 try std.Io.Dir.cwd().createDirPath(io, blobs);
@@ -115,6 +123,7 @@ pub const Emulator = struct {
             }
             self.store.snapshot = try c.Store.snapshotPath(a, io, dir);
             try self.store.restore(io);
+            try self.store.restoreS3(io);
         } else if (options.disk_storage) return error.DiskStorageRequiresDataDirectory;
         self.store.live = true;
         return self;

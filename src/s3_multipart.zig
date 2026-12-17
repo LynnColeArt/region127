@@ -92,6 +92,10 @@ fn complete(ctx: Context, upload: S, prefix: S) !c.Response {
     const info = ctx.db.map.get(upload) orelse return error.NoSuchUpload;
     try ctx.store(ctx.id, data.written(), info.mime);
     try ctx.db.map.getPtr(ctx.id).?.setTag(tag);
+    // The persisted index holds the ETag. Re-record it after the multipart
+    // tag replaces the plain body digest, or a restart would restore the
+    // unsuffixed digest instead.
+    if (ctx.db.s3_dir != null) try ctx.db.saveS3Index(ctx.a, ctx.id);
     try ctx.db.remove(try c.join(a, &.{ "tags", ctx.id }));
     try meta.save(ctx, ctx.id);
     const host = try c.xml(a, ctx.r.header("host"));

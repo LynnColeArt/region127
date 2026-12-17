@@ -14,6 +14,11 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT = ROOT / "zig-out/bin/region127"
+# While tests/parity.py runs the shared suite, the environment variable is
+# set for both legs. Tests must read it at runtime (never import time, because
+# parity.py imports this module before the first leg starts) and use it to
+# omit request rows that legitimately diverge between the Flocigo reference
+# and the Zig extensions; both legs skip them symmetrically.
 TARGETS = dict(ddb="DynamoDB_20120810", eventbridge="AWSEvents", kinesis="Kinesis_20131202",
                sfn="AWSStepFunctions", s3vectors="S3Vectors", logs="Logs_20140328",
                metrics="GraniteServiceVersion20100801")

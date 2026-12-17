@@ -167,6 +167,16 @@ pub fn route(r: Request, db: *Store, a: A, io: Io) !Response {
             try response.add(a, "x-amzn-ErrorType", c.suffix(c.text(doc, "__type"), '#'));
         }
     }
+    if (!shared) {
+        // Scheduled EventBridge rules fire lazily: at most one scan per
+        // minute, inside whichever exclusive request crosses a boundary.
+        // Running it after dispatch keeps a waiting long poll from finding
+        // unrelated pending changes in its transaction.
+        @import("scheduler.zig").tick(db, a, io, c.Io.Timestamp.now(io, .real).toSeconds()) catch |err| switch (err) {
+            error.OutOfMemory, error.Canceled => return err,
+            else => {},
+        };
+    }
     if (!shared and @intFromEnum(response.status) < 400) {
         db.flush(io) catch |err| {
             std.log.err("snapshot failed: {s}", .{@errorName(err)});

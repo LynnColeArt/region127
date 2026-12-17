@@ -29,13 +29,16 @@ class S3(Case):
         for env, expected in (({"FLOCI_REGION": "us-west-2", "AWS_REGION": "eu-west-2"}, "us-west-2"),
                               ({"AWS_REGION": "eu-central-1"}, "eu-central-1")):
             with self.subTest(environment=env):
+                # Each restart reuses the data directory, so durable buckets
+                # from the previous region get their own name.
+                region = env.get("FLOCI_REGION") or env.get("AWS_REGION")
                 self.server.stop()
                 self.server.env = env
                 self.server.start()
-                self.request("PUT", "/regional")
-                head, _ = self.request("HEAD", "/regional")
+                self.request("PUT", f"/regional-{region}")
+                head, _ = self.request("HEAD", f"/regional-{region}")
                 self.assertEqual(head.getheader("x-amz-bucket-region"), expected)
-                self.assertEqual(self.doc("GET", "/regional?location").text, expected)
+                self.assertEqual(self.doc("GET", f"/regional-{region}?location").text, expected)
 
     def test_bucket_subresources(self):
         self.assertEqual(self.created.getheader("location"), "/samples")

@@ -1,6 +1,6 @@
 # Region 127, Flocigo and Floci benchmarks
 
-The December 13, 2026 measurements predate the rename to Region 127. The comparisons describe the original binaries. See the [renamed build](#region-127-build-check) for the current executable size.
+The December 13, 2026 measurements predate the rename to Region 127. The comparisons describe the original binaries. See the [renamed build](#region-127-build-check) for the current executable size. The S3 workload ran against volatile storage; current builds persist S3 bodies under `-data-dir` by default (`-s3-volatile` restores the measured behavior), and the request path of the benchmark harness ran without a data directory, so the measured request handling is unchanged.
 
 **Region 127 had the smallest artifact and the highest median throughput in every shared case on this machine.** The ReleaseSafe executable was 1.40 MiB, 85.3% smaller than the stripped Go executable. The JVM application was 82.53 MiB before adding a JDK. The native Java executable was 151.06 MiB. Both Java editions include many services outside the [Flocigo port](PARITY.md).
 

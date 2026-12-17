@@ -1,4 +1,6 @@
 import json
+import os
+
 from support import Case
 
 
@@ -36,7 +38,13 @@ class Events(Case):
         self.server.start()
         self.assertEqual(self.call("DescribeEventBus", Name="team")["Name"], "team")
         self.assertEqual(self.call("DescribeRule", **rule)["State"], "DISABLED")
-        self.assertEqual(self.call("ListTargetsByRule", **listing)["Targets"], [])
+        if os.environ.get("REGION127_PARITY"):
+            # Rule targets stay volatile on Flocigo. The restart rows for the
+            # Zig extension belong to the Zig-only suites; parity compares
+            # both servers, so the divergent request runs on neither leg.
+            self.skipTest("target persistence is Zig-only")
+        self.assertEqual(self.call("ListTargetsByRule", **listing)["Targets"],
+                         [dict(Id="queue", Arn="arn:aws:sqs:us-east-1:000000000000:jobs")])
 
     def test_rule_lifecycle(self):
         for name in ["org", "org/sub"]:

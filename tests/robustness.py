@@ -55,9 +55,10 @@ class Robustness(unittest.TestCase):
     def test_corrupt_snapshot_stays_untouched(self):
         with tempfile.TemporaryDirectory() as directory, Server() as s:
             path = Path(directory) / "region127-v1.json"
-            for invalid in (b"{", b"[]", b'{"item/table/key":"{}"', b'{"bucket/hello":"{}"}',
+            for invalid in (b"{", b"[]", b'{"item/table/key":"{}"', b'{"unknown/hello":"{}"}',
                             b'{"ddb/table":"[]"}', b'{"schema/table":"false"}',
-                            b'{"ddb_tags/table//arn":"{\\"k\\":1}"}', b'{"item/table/abc":"{\\"id\\":{\\"S\\":[]}}"}'):
+                            b'{"ddb_tags/table//arn":"{\\"k\\":1}"}', b'{"item/table/abc":"{\\"id\\":{\\"S\\":[]}}"}',
+                            b'{"schedule/rule/x":"{\\"last\\":0}"}'):
                 with self.subTest(snapshot=invalid):
                     path.write_bytes(invalid)
                     result = subprocess.run([s.exe, "-addr", "127.0.0.1:0", "-data-dir", directory],

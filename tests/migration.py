@@ -64,7 +64,6 @@ class Migration(unittest.TestCase):
         initial = self.snapshot.read_bytes()
         self.migrate("PathAlreadyExists")
         self.assertEqual(initial, self.snapshot.read_bytes())
-        self.assertEqual(list(self.dest.iterdir()), [self.snapshot])
         for attempt in range(2):
             with Server(flags=("-data-dir", str(self.dest))) as zig:
                 desc = zig.api("ddb", "DescribeTable", dict(TableName=TABLE))["Table"]
@@ -89,6 +88,9 @@ class Migration(unittest.TestCase):
                     zig.api("ddb", "PutItem", put(3))
                 else:
                     self.assertEqual(zig.api("ddb", "GetItem", spec(3))["Item"], key(3))
+                # The Zig server creates the durable S3 folder on first start.
+                self.assertEqual(sorted(p.name for p in self.dest.iterdir()),
+                                 ["region127-v1.json", "s3-objects"])
         self.assertEqual(self.files, {p: p.read_bytes() for p in self.source.rglob("*.json")})
 
     def test_preserves_legacy_destination(self):

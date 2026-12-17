@@ -106,6 +106,11 @@ pub const Store = struct {
     blob_dir: ?S = null,
     blob_threshold: usize = 1024 * 1024,
     blob_seq: u64 = 0,
+    // Durable S3 body files. Unlike blob_dir, these survive shutdown and are
+    // indexed in the snapshot so the objects can be reopened on startup.
+    s3_dir: ?S = null,
+    // In-memory guard for the one-per-minute schedule scan. Never persisted.
+    tick_minute: i64 = -1,
     active_runtimes: std.atomic.Value(u32) = .init(0),
     runtime_jobs: Io.Group = .init,
     runners: std.StringHashMapUnmanaged(@import("lambda_runner.zig").Callback) = .empty,
@@ -219,7 +224,10 @@ pub const Store = struct {
         try io.sleep(duration, .awake);
     }
     pub fn persistent(k: S) bool {
-        return starts(k, "ddb/") or starts(k, "ddb_tags/") or starts(k, "schema/") or starts(k, "item/") or starts(k, "bus/") or starts(k, "rule/");
+        return starts(k, "ddb/") or starts(k, "ddb_tags/") or starts(k, "schema/") or starts(k, "item/") or
+            starts(k, "bus/") or starts(k, "rule/") or starts(k, "targets/") or starts(k, "schedule/") or
+            starts(k, "bucket/") or starts(k, "s3index/") or starts(k, "meta/") or starts(k, "tags/") or
+            starts(k, "versioning/") or starts(k, "upload/");
     }
     pub fn restore(self: *Store, io: Io) !void {
         const path = self.snapshot orelse return;
@@ -241,7 +249,22 @@ pub const Store = struct {
             const k = e.key_ptr.*;
             if (!persistent(k) or e.value_ptr.* != .string) return error.InvalidSnapshot;
             const data = e.value_ptr.string;
+            if (starts(k, "bucket/") or starts(k, "versioning/") or starts(k, "upload/") or starts(k, "tags/")) {
+                try self.save(k, data);
+                continue;
+            }
             const val = try parse(scratch, data);
+            if (starts(k, "targets/")) {
+                if (val != .array) return error.InvalidSnapshot;
+                try self.save(k, data);
+                continue;
+            }
+            if (starts(k, "schedule/")) {
+                const state = std.json.parseFromSliceLeaky(@import("scheduler.zig").ScheduleState, scratch, data, .{}) catch return error.InvalidSnapshot;
+                if (state.anchor < 0 or state.last < 0) return error.InvalidSnapshot;
+                try self.save(k, data);
+                continue;
+            }
             if (starts(k, "ddb/")) {
                 const names = if (val == .array) val.array.items else try array(val, "names");
                 if (names.len != 2 or names[0] != .string or names[1] != .string or names[0].string.len == 0 or
@@ -290,9 +313,13 @@ pub const Store = struct {
         var it = self.map.iterator();
         while (it.next()) |e| {
             self.map.allocator.free(e.key_ptr.*);
-            self.freeEntry(e.value_ptr.*);
+            self.deinitEntry(e.value_ptr.*);
         }
         self.map.deinit();
+    }
+    fn durableBlob(self: *const Store, path: S) bool {
+        const dir = self.s3_dir orelse return false;
+        return starts(path, dir) and (path.len == dir.len or path[dir.len] == '/');
     }
     fn freeEntry(self: *Store, entry: Entry) void {
         if (entry.map) |mapped| {
@@ -301,6 +328,19 @@ pub const Store = struct {
         }
         if (entry.blob) |path| {
             Io.Dir.cwd().deleteFile(self.io, path) catch {};
+            self.map.allocator.free(path);
+        }
+        if (entry.map == null) self.map.allocator.free(entry.data);
+        self.map.allocator.free(entry.mime);
+        self.map.allocator.free(entry.coordinates);
+    }
+    fn deinitEntry(self: *Store, entry: Entry) void {
+        if (entry.map) |mapped| {
+            var mm = mapped;
+            mm.destroy(self.io);
+        }
+        if (entry.blob) |path| {
+            if (!self.durableBlob(path)) Io.Dir.cwd().deleteFile(self.io, path) catch {};
             self.map.allocator.free(path);
         }
         if (entry.map == null) self.map.allocator.free(entry.data);
@@ -334,6 +374,26 @@ pub const Store = struct {
         closed = true;
         return .{ .path = path, .map = mapped };
     }
+    fn writeDurableBlob(self: *Store, bytes: S) !Blob {
+        const owner = self.map.allocator;
+        const name = try uuid(owner, self.io);
+        defer owner.free(name);
+        const path = try fmt(owner, "{s}/{s}", .{ self.s3_dir.?, name });
+        errdefer owner.free(path);
+        var file = try Io.Dir.cwd().createFile(self.io, path, .{ .read = true });
+        var closed = false;
+        defer if (!closed) file.close(self.io);
+        try file.writePositionalAll(self.io, bytes, 0);
+        var mapped = try Io.File.MemoryMap.create(self.io, file, .{
+            .len = bytes.len,
+            .protection = .{ .read = true, .write = false },
+            .populate = false,
+        });
+        errdefer mapped.destroy(self.io);
+        file.close(self.io);
+        closed = true;
+        return .{ .path = path, .map = mapped };
+    }
     pub fn put(self: *Store, k: S, d: S, mime: S) !void {
         try self.storeEntry(k, d, mime, &.{});
     }
@@ -345,15 +405,19 @@ pub const Store = struct {
         const existing = self.map.getEntry(k);
         const prior = if (existing) |old| k.len + old.value_ptr.bytes() else 0;
         const base = self.retained - prior + k.len + mime.len + values.len * @sizeOf(f32);
-        const spill = self.spillable(d.len);
+        const durable_s3 = self.s3_dir != null and (starts(k, "s3/") or starts(k, "part/"));
+        // Empty bodies stay inline: mapping a file of zero length fails, and
+        // the restore path records them with an empty blob name instead.
+        const spill = (durable_s3 and d.len > 0) or self.spillable(d.len);
         if ((!spill and limited(self.max_retained_bytes, base + d.len)) or
             (existing == null and if (self.max_entries) |maximum| self.map.count() >= maximum else false)) return error.StoreFull;
         try self.reserveChange();
         const owner = self.map.allocator;
-        var blob: ?Blob = if (spill) try self.spillBlob(d) else null;
+        var blob: ?Blob = if (durable_s3 and d.len > 0) try self.writeDurableBlob(d) else if (spill) try self.spillBlob(d) else null;
         errdefer if (blob) |b| {
             var mapped = b.map;
             mapped.destroy(self.io);
+            Io.Dir.cwd().deleteFile(self.io, b.path) catch {};
             owner.free(b.path);
         };
         const total = base + (if (blob) |b| b.path.len else d.len);
@@ -410,7 +474,34 @@ pub const Store = struct {
     pub fn openBlob(self: *Store, path: S) !Io.File {
         return Io.Dir.cwd().openFile(self.io, path, .{});
     }
-    pub fn remove(self: *Store, k: S) !void {
+    fn s3IndexKey(a: A, id: S) !S {
+        const encoded = try a.alloc(u8, id.len * 2);
+        const chars = "0123456789abcdef";
+        for (id, 0..) |b, i| {
+            encoded[i * 2] = chars[b >> 4];
+            encoded[i * 2 + 1] = chars[b & 15];
+        }
+        return std.mem.concat(a, u8, &.{ "s3index/", encoded });
+    }
+    /// Persist the small object index entry after the S3 handler has set the
+    /// object's modified time. The body itself remains in a durable file;
+    /// empty bodies are stored inline and indexed with an empty blob name.
+    pub fn saveS3Index(self: *Store, a: A, id: S) !void {
+        if (self.s3_dir == null or !(starts(id, "s3/") or starts(id, "part/"))) return;
+        const entry = self.map.get(id) orelse return;
+        const name = if (entry.blob) |path| std.fs.path.basename(path) else "";
+        const index = .{ .id = id, .size = entry.size, .mime = entry.mime, .etag = entry.etag(), .modified = entry.modified_ms, .blob = name };
+        try self.saveDocument(try s3IndexKey(a, id), try encode(a, index));
+    }
+    fn removeS3Index(self: *Store, id: S) anyerror!void {
+        if (self.s3_dir == null or !(starts(id, "s3/") or starts(id, "part/"))) return;
+        const owner = self.map.allocator;
+        const key = try s3IndexKey(owner, id);
+        defer owner.free(key);
+        try self.remove(key);
+    }
+    pub fn remove(self: *Store, k: S) anyerror!void {
+        try self.removeS3Index(k);
         try self.reserveChange();
         if (self.map.fetchRemove(k)) |old| {
             if (self.snapshot != null and persistent(k)) self.dirty = true;
@@ -420,6 +511,71 @@ pub const Store = struct {
                 self.freeEntry(old.value);
             }
         }
+    }
+    const S3Index = struct { id: S, size: usize, mime: S, etag: S, modified: i64, blob: S };
+    fn adoptS3Blob(self: *Store, a: A, index: S3Index) !void {
+        if (std.mem.findScalar(u8, index.blob, '/') != null) return error.InvalidSnapshot;
+        var entry = Entry{ .data = &.{}, .mime = try self.map.allocator.dupe(u8, index.mime), .size = index.size };
+        errdefer self.map.allocator.free(entry.mime);
+        if (index.blob.len == 0) {
+            // Empty bodies have no file. Their bytes stay in the heap.
+            if (index.size != 0) return error.InvalidSnapshot;
+            entry.data = try self.map.allocator.dupe(u8, &.{});
+            entry.coordinates = &.{};
+        } else {
+            const path = try fmt(a, "{s}/{s}", .{ self.s3_dir.?, index.blob });
+            var file = try Io.Dir.cwd().openFile(self.io, path, .{});
+            var closed = false;
+            defer if (!closed) file.close(self.io);
+            var mapped = try Io.File.MemoryMap.create(self.io, file, .{
+                .len = index.size,
+                .protection = .{ .read = true, .write = false },
+                .populate = false,
+            });
+            errdefer mapped.destroy(self.io);
+            file.close(self.io);
+            closed = true;
+            const blob = try self.map.allocator.dupe(u8, path);
+            errdefer self.map.allocator.free(blob);
+            entry.data = mapped.memory;
+            entry.coordinates = &.{};
+            entry.map = mapped;
+            entry.blob = blob;
+        }
+        entry.modified_ms = index.modified;
+        try entry.setTag(index.etag);
+        const key = try self.map.allocator.dupe(u8, index.id);
+        errdefer self.map.allocator.free(key);
+        try self.map.putNoClobber(key, entry);
+        self.retained += key.len + entry.bytes();
+    }
+    pub fn restoreS3(self: *Store, io: Io) !void {
+        const dir = self.s3_dir orelse {
+            // Volatile S3 (-s3-volatile or no data directory): drop stale
+            // index rows left behind by a previous durable run.
+            var arena = std.heap.ArenaAllocator.init(heap);
+            defer arena.deinit();
+            const a = arena.allocator();
+            for (try self.keys(a, "s3index/")) |key| try self.remove(key);
+            return;
+        };
+        var arena = std.heap.ArenaAllocator.init(heap);
+        defer arena.deinit();
+        const a = arena.allocator();
+        var referenced = std.StringHashMap(void).init(a);
+        for (try self.keys(a, "s3index/")) |key| {
+            const raw = self.get(key) orelse continue;
+            const index = std.json.parseFromSliceLeaky(S3Index, a, raw, .{ .allocate = .alloc_always }) catch return error.InvalidSnapshot;
+            try self.adoptS3Blob(a, index);
+            try referenced.put(index.blob, {});
+        }
+        // Files written just before a crash but never published by a snapshot
+        // are removed. A referenced file that is missing fails adoptS3Blob.
+        var folder = try Io.Dir.cwd().openDir(io, dir, .{ .iterate = true });
+        defer folder.close(io);
+        var it = folder.iterate();
+        while (try it.next(io)) |item| if (item.kind == .file and !referenced.contains(item.name))
+            folder.deleteFile(io, item.name) catch {};
     }
     pub fn keys(self: *Store, a: A, p: S) ![]S {
         var names: std.ArrayList(S) = .empty;

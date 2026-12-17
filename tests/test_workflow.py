@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import os
 from random import Random
 from xml.etree import ElementTree as ET
 
@@ -90,8 +91,17 @@ class Gallery(Case):
         svc.start()
         self.assertEqual(svc.api("ddb", "GetItem", read)["Item"], row)
         self.assertEqual(svc.api("eventbridge", "DescribeRule", rule), rule_body)
-        svc.request("GET", path, status=404)
+        # The SQS queue is volatile on both servers.
         svc.sqs("ReceiveMessage", QueueUrl=name, error="AWS.SimpleQueueService.NonExistentQueue")
+        if os.environ.get("REGION127_PARITY"):
+            # Flocigo keeps S3 objects in memory. The restart rows for durable
+            # S3 run in the Zig-only suites; parity omits them on both legs.
+            self.skipTest("durable S3 is Zig-only")
+        _, downloaded = svc.request("GET", path)
+        self.assertEqual(downloaded, content)
+        self.assertEqual(
+            hashlib.sha256(downloaded).hexdigest(),
+            svc.api("ddb", "GetItem", read)["Item"]["digest"]["S"])
         svc.request("GET", f"{BASE}/{name}", status=404)
         self.assertFalse(svc.api("sfn", "ListStateMachines")["stateMachines"])
         self.assertFalse(svc.api("kinesis", "ListStreams")["StreamNames"])
