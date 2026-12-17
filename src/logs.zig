@@ -285,20 +285,20 @@ fn deleteStream(db: *Store, a: A, req: V) !Response {
     return c.empty();
 }
 
-fn describeGroups(db: *Store, a: A, req: V) !Response {
+fn describeGroups(db: *Store, a: A, req: V, legacy: bool) !Response {
     const name_prefix = c.text(req, "logGroupNamePrefix");
     const class_filter = c.text(req, "logGroupClass");
-    if (class_filter.len != 0 and !eq(class_filter, "STANDARD") and !eq(class_filter, "INFREQUENT_ACCESS") and !eq(class_filter, "DELIVERY"))
+    if (!legacy and class_filter.len != 0 and !eq(class_filter, "STANDARD") and !eq(class_filter, "INFREQUENT_ACCESS") and !eq(class_filter, "DELIVERY"))
         return invalid(a, "Invalid logGroupClass.");
     var limit: usize = 50;
-    if (req.object.get("limit")) |value| {
+    if (!legacy) if (req.object.get("limit")) |value| {
         if (value != .integer or value.integer < 1 or value.integer > 50)
             return invalid(a, "Value at 'limit' failed to satisfy constraint: Member must have value between 1 and 50");
         limit = @intCast(value.integer);
-    }
+    };
     var after: S = "";
     const token = c.text(req, "nextToken");
-    if (token.len > 0) {
+    if (!legacy and token.len > 0) {
         after = c.decodeToken(a, token) catch return invalid(a, "The specified nextToken is invalid.");
         if (!std.unicode.utf8ValidateSlice(after)) return invalid(a, "The specified nextToken is invalid.");
     }
@@ -306,7 +306,7 @@ fn describeGroups(db: *Store, a: A, req: V) !Response {
     for (try db.keys(a, "logs/group/")) |key| {
         const group = std.json.parseFromSliceLeaky(Group, a, db.get(key) orelse continue, .{ .allocate = .alloc_always }) catch continue;
         if (name_prefix.len != 0 and !c.starts(group.name, name_prefix)) continue;
-        if (class_filter.len != 0 and !eq(group.class, class_filter)) continue;
+        if (!legacy and class_filter.len != 0 and !eq(group.class, class_filter)) continue;
         if (after.len != 0 and !std.mem.lessThan(u8, after, group.name)) continue;
         try names.append(a, group);
     }
@@ -315,11 +315,18 @@ fn describeGroups(db: *Store, a: A, req: V) !Response {
             return std.mem.lessThan(u8, x.name, y.name);
         }
     }.less);
+    if (legacy) limit = names.items.len;
     const end = @min(limit, names.items.len);
     var out = try c.from(a, .{ .logGroups = V{ .array = .init(a) } });
     for (names.items[0..end]) |group| {
         const base = try fmt(a, "arn:aws:logs:{s}:{s}:log-group:{s}", .{ db.s3_region, account, group.name });
-        var node = try c.from(a, .{
+        var node = if (legacy) try c.from(a, .{
+            .logGroupName = group.name,
+            .createdTime = group.created,
+            .arn = base,
+            .storedBytes = 0,
+            .metricFilterCount = 0,
+        }) else try c.from(a, .{
             .logGroupName = group.name,
             .creationTime = group.created,
             .arn = try fmt(a, "{s}:*", .{base}),
@@ -337,24 +344,24 @@ fn describeGroups(db: *Store, a: A, req: V) !Response {
     return .{ .body = try c.encode(a, out) };
 }
 
-fn describeStreams(db: *Store, a: A, req: V) !Response {
+fn describeStreams(db: *Store, a: A, req: V, legacy: bool) !Response {
     const group = requestGroup(req) orelse return invalid(a, "logGroupName is required.");
     const name_prefix = c.text(req, "logStreamNamePrefix");
     const order_by = c.text(req, "orderBy");
-    if (order_by.len != 0 and !eq(order_by, "LogStreamName") and !eq(order_by, "LastEventTime"))
+    if (!legacy and order_by.len != 0 and !eq(order_by, "LogStreamName") and !eq(order_by, "LastEventTime"))
         return invalid(a, "Invalid orderBy.");
-    if (eq(order_by, "LastEventTime") and name_prefix.len != 0)
+    if (!legacy and eq(order_by, "LastEventTime") and name_prefix.len != 0)
         return invalid(a, "Cannot order by LastEventTime with a logStreamNamePrefix.");
-    const descending = c.boolean(req, "descending");
+    const descending = !legacy and c.boolean(req, "descending");
     var limit: usize = 50;
-    if (req.object.get("limit")) |value| {
+    if (!legacy) if (req.object.get("limit")) |value| {
         if (value != .integer or value.integer < 1 or value.integer > 50)
             return invalid(a, "Value at 'limit' failed to satisfy constraint: Member must have value between 1 and 50");
         limit = @intCast(value.integer);
-    }
+    };
     var start: usize = 0;
     const token = c.text(req, "nextToken");
-    if (token.len > 0) start = parseIndex(token, 'f') catch return invalid(a, "The specified nextToken is invalid.");
+    if (!legacy and token.len > 0) start = parseIndex(token, 'f') catch return invalid(a, "The specified nextToken is invalid.");
     if (try loadGroup(db, a, group) == null) return notFound(a);
     var streams: std.ArrayList(Stream) = .empty;
     for (try db.keys(a, try streamPrefix(a, group))) |key| {
@@ -367,7 +374,7 @@ fn describeStreams(db: *Store, a: A, req: V) !Response {
             return std.mem.lessThan(u8, x.name, y.name);
         }
     }.less);
-    if (eq(order_by, "LastEventTime")) std.mem.sort(Stream, streams.items, {}, struct {
+    if (!legacy and eq(order_by, "LastEventTime")) std.mem.sort(Stream, streams.items, {}, struct {
         fn less(_: void, x: Stream, y: Stream) bool {
             const a_time = x.last orelse std.math.minInt(i64);
             const b_time = y.last orelse std.math.minInt(i64);
@@ -375,11 +382,20 @@ fn describeStreams(db: *Store, a: A, req: V) !Response {
         }
     }.less);
     if (descending) std.mem.reverse(Stream, streams.items);
+    if (legacy) {
+        limit = streams.items.len;
+        start = 0;
+    }
     start = @min(start, streams.items.len);
     const end = @min(start + limit, streams.items.len);
     var out = try c.from(a, .{ .logStreams = V{ .array = .init(a) } });
     for (streams.items[start..end]) |stream| {
-        var node = try c.from(a, .{
+        var node = if (legacy) try c.from(a, .{
+            .logStreamName = stream.name,
+            .createdTime = stream.created,
+            .uploadSequenceToken = stream.token,
+            .storedBytes = stream.bytes,
+        }) else try c.from(a, .{
             .logStreamName = stream.name,
             .arn = try fmt(a, "arn:aws:logs:{s}:{s}:log-group:{s}:log-stream:{s}", .{ db.s3_region, account, group, stream.name }),
             .creationTime = stream.created,
@@ -426,7 +442,7 @@ fn putEvents(db: *Store, a: A, io: c.Io, req: V) !Response {
         const event = Event{ .id = try c.uuid(a, io), .timestamp = timestamp, .message = message, .ingestion = now, .seq = sequence };
         try db.saveDocument(try eventKey(a, group_name, stream_name, sequence), try c.encode(a, event));
         sequence += 1;
-        added += message.len;
+        added += message.len + 26;
         min_ts = if (min_ts) |value| @min(value, timestamp) else timestamp;
         max_ts = if (max_ts) |value| @max(value, timestamp) else timestamp;
     }
@@ -463,7 +479,7 @@ fn expire(db: *Store, a: A, group: S, cutoff: i64) !void {
             }
             first = if (first) |value| @min(value, event.timestamp) else event.timestamp;
             last = if (last) |value| @max(value, event.timestamp) else event.timestamp;
-            bytes += event.message.len;
+            bytes += event.message.len + 26;
         }
         stream.first = first;
         stream.last = last;
@@ -563,7 +579,7 @@ fn parsePattern(a: A, raw: S) !Pattern {
     return .{ .terms = terms.items, .alternatives = alternatives.items, .excluded = excluded.items };
 }
 
-fn filterEvents(db: *Store, a: A, req: V) !Response {
+fn filterEvents(db: *Store, a: A, req: V, legacy: bool) !Response {
     const group = requestGroup(req) orelse return invalid(a, "logGroupName or logGroupIdentifier is required.");
     if (try loadGroup(db, a, group) == null) return notFound(a);
     var names: std.ArrayList(S) = .empty;
@@ -597,14 +613,16 @@ fn filterEvents(db: *Store, a: A, req: V) !Response {
     const start_time: ?i64 = if (req.object.get("startTime")) |value| (if (value == .integer) value.integer else null) else null;
     const end_time: ?i64 = if (req.object.get("endTime")) |value| (if (value == .integer) value.integer else null) else null;
     const raw = c.text(req, "filterPattern");
-    const pattern = if (raw.len == 0) null else parsePattern(a, raw) catch return invalid(a, "Invalid filterPattern.");
+    const pattern = if (legacy or raw.len == 0) null else parsePattern(a, raw) catch return invalid(a, "Invalid filterPattern.");
     const Pair = struct { stream: S, event: Event };
     var matches: std.ArrayList(Pair) = .empty;
     for (names.items) |name| for (try db.keys(a, try eventPrefix(a, group, name))) |key| {
         const event = loadEvent(db, a, key) catch continue;
         if (start_time) |value| if (event.timestamp < value) continue;
         if (end_time) |value| if (event.timestamp > value) continue;
-        if (pattern) |p| if (!p.matches(event.message)) continue;
+        if (legacy) {
+            if (raw.len != 0 and std.mem.find(u8, event.message, raw) == null) continue;
+        } else if (pattern) |p| if (!p.matches(event.message)) continue;
         try matches.append(a, .{ .stream = name, .event = event });
     };
     std.mem.sort(Pair, matches.items, {}, struct {
@@ -625,7 +643,7 @@ fn filterEvents(db: *Store, a: A, req: V) !Response {
             .message = pair.event.message,
             .ingestionTime = pair.event.ingestion,
         });
-        try node.object.put(a, "logStreamName", c.string(pair.stream));
+        if (!legacy) try node.object.put(a, "logStreamName", c.string(pair.stream));
         try out.array.append(node);
     }
     var response = try c.from(a, .{ .events = out });
@@ -734,16 +752,16 @@ fn handleTagRequest(db: *Store, a: A, op: S, req: V) !Response {
     return listTags(db, a, req, true);
 }
 
-fn resolveOp(db: *Store, a: A, io: c.Io, op: S, req: V) !Response {
+fn resolveOp(db: *Store, a: A, io: c.Io, op: S, req: V, legacy: bool) !Response {
     if (eq(op, "CreateLogGroup")) return createGroup(db, a, io, req);
     if (eq(op, "DeleteLogGroup")) return deleteGroup(db, a, req);
-    if (eq(op, "DescribeLogGroups")) return describeGroups(db, a, req);
+    if (eq(op, "DescribeLogGroups")) return describeGroups(db, a, req, legacy);
     if (eq(op, "CreateLogStream")) return createStream(db, a, io, req);
     if (eq(op, "DeleteLogStream")) return deleteStream(db, a, req);
-    if (eq(op, "DescribeLogStreams")) return describeStreams(db, a, req);
+    if (eq(op, "DescribeLogStreams")) return describeStreams(db, a, req, legacy);
     if (eq(op, "PutLogEvents")) return putEvents(db, a, io, req);
     if (eq(op, "GetLogEvents")) return getEvents(db, a, req);
-    if (eq(op, "FilterLogEvents")) return filterEvents(db, a, req);
+    if (eq(op, "FilterLogEvents")) return filterEvents(db, a, req, legacy);
     if (eq(op, "PutRetentionPolicy")) return retention(db, a, io, req, false);
     if (eq(op, "DeleteRetentionPolicy")) return retention(db, a, io, req, true);
     if (eq(op, "PutLogGroupDeletionProtection")) return deletionProtection(db, a, req);
@@ -755,9 +773,9 @@ fn resolveOp(db: *Store, a: A, io: c.Io, op: S, req: V) !Response {
     return fault(a, "UnknownOperationException", try fmt(a, "Operation {s} is not supported.", .{op}));
 }
 
-pub fn handle(db: *Store, a: A, io: c.Io, op: S, r: c.Request) !Response {
+pub fn handle(db: *Store, a: A, io: c.Io, op: S, r: c.Request, legacy: bool) !Response {
     const req = c.requestObject(a, r.body) catch return fault(a, "SerializationException", "Failed to parse the request body.");
-    return resolveOp(db, a, io, op, req);
+    return resolveOp(db, a, io, op, req, legacy);
 }
 
 test "log groups, streams, events and filters stay in the shared store" {
@@ -767,19 +785,19 @@ test "log groups, streams, events and filters stay in the shared store" {
     var arena = std.heap.ArenaAllocator.init(t.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    _ = try handle(&store, a, t.io, "CreateLogGroup", .{ .method = .POST, .path = "logs", .query = "", .body = "{\"logGroupName\":\"group\"}" });
-    _ = try handle(&store, a, t.io, "CreateLogStream", .{ .method = .POST, .path = "logs", .query = "", .body = "{\"logGroupName\":\"group\",\"logStreamName\":\"stream\"}" });
+    _ = try handle(&store, a, t.io, "CreateLogGroup", .{ .method = .POST, .path = "logs", .query = "", .body = "{\"logGroupName\":\"group\"}" }, false);
+    _ = try handle(&store, a, t.io, "CreateLogStream", .{ .method = .POST, .path = "logs", .query = "", .body = "{\"logGroupName\":\"group\",\"logStreamName\":\"stream\"}" }, false);
     const put = try handle(&store, a, t.io, "PutLogEvents", .{ .method = .POST, .path = "logs", .query = "", .body =
         \\{"logGroupName":"group","logStreamName":"stream","logEvents":[{"timestamp":10,"message":"first"},{"timestamp":20,"message":"second"}]}
-    });
+    }, false);
     _ = try t.expect(put.status.class() == .success);
     const got = try handle(&store, a, t.io, "GetLogEvents", .{ .method = .POST, .path = "logs", .query = "", .body =
         \\{"logGroupName":"group","logStreamName":"stream","startFromHead":true}
-    });
+    }, false);
     try t.expect(std.mem.find(u8, got.body, "second") != null);
     const filtered = try handle(&store, a, t.io, "FilterLogEvents", .{ .method = .POST, .path = "logs", .query = "", .body =
         \\{"logGroupName":"group","filterPattern":"second"}
-    });
+    }, false);
     try t.expect(std.mem.find(u8, filtered.body, "second") != null);
     try t.expect(std.mem.find(u8, filtered.body, "first") == null);
 }

@@ -148,7 +148,7 @@ class SDK(Case):
         self.assertTrue(token)
         groups = logs.describe_log_groups(logGroupNamePrefix="app")["logGroups"]
         self.assertEqual(groups[0]["logGroupName"], "app")
-        self.assertEqual(groups[0]["storedBytes"], 10)
+        self.assertEqual(groups[0]["storedBytes"], 62)
         stream = logs.describe_log_streams(logGroupName="app")["logStreams"][0]
         self.assertEqual(stream["logStreamName"], "main")
         page = logs.get_log_events(logGroupName="app", logStreamName="main", startFromHead=True)

@@ -15,6 +15,12 @@ class Logs(Case):
         self.call("CreateLogGroup", logGroupName=name, **extra)
         self.call("CreateLogStream", logGroupName=name, logStreamName="main")
 
+    def call(self, op, path="/logs", **payload):
+        return self.server.api(self.service, op, payload, path=path)
+
+    def fault(self, op, code, status=400, path="/logs", **payload):
+        return self.server.api(self.service, op, payload, status=status, error=code, path=path)
+
     def put(self, *messages, group="app", stream="main"):
         events = [{"timestamp": 1000 + i, "message": message} for i, message in enumerate(messages)]
         return self.call("PutLogEvents", logGroupName=group, logStreamName=stream, logEvents=events)
@@ -39,7 +45,7 @@ class Logs(Case):
         self.create()
         token = self.put("first", "second", "first again")["nextSequenceToken"]
         self.assertTrue(token)
-        self.assertEqual(self.call("DescribeLogGroups")["logGroups"][0]["storedBytes"], 22)
+        self.assertEqual(self.call("DescribeLogGroups")["logGroups"][0]["storedBytes"], 100)
         head = self.call("GetLogEvents", logGroupName="app", logStreamName="main", startFromHead=True)
         self.assertEqual([e["message"] for e in head["events"]], ["first", "second", "first again"])
         self.assertEqual(head["nextForwardToken"], "f/3")
@@ -87,6 +93,24 @@ class Logs(Case):
         self.call("PutLogGroupDeletionProtection", logGroupIdentifier="app", deletionProtectionEnabled=False)
         self.call("DeleteLogGroup", logGroupName="app")
         self.assertEqual(self.call("DescribeLogGroups")["logGroups"], [])
+
+    def test_regular_floci_compatibility(self):
+        self.create()
+        self.put("hello")
+        group = self.server.api("logs", "DescribeLogGroups", {}, path="/logs/")["logGroups"][0]
+        self.assertIn("createdTime", group)
+        self.assertNotIn("creationTime", group)
+        self.assertEqual(group["arn"], "arn:aws:logs:us-east-1:000000000000:log-group:app")
+        self.assertNotIn("logGroupArn", group)
+        self.assertEqual(group["storedBytes"], 0)
+        stream = self.server.api("logs", "DescribeLogStreams", {"logGroupName": "app"}, path="/logs/")["logStreams"][0]
+        self.assertIn("createdTime", stream)
+        self.assertNotIn("creationTime", stream)
+        self.assertNotIn("arn", stream)
+        self.assertEqual(stream["storedBytes"], 5 + 26)
+        event = self.server.api("logs", "FilterLogEvents", {
+            "logGroupName": "app", "filterPattern": "hello"}, path="/logs/")["events"][0]
+        self.assertNotIn("logStreamName", event)
 
     def test_expiry_uses_the_retention_policy(self):
         self.create()

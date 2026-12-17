@@ -90,7 +90,7 @@ fn dispatch(db: *Store, a: A, io: Io, r: Request, svc: Service, op: S) !Response
         .kinesis => return @import("kinesis.zig").handle(db, a, op, try c.requestObject(a, r.body), io, !starts(r.path, "kinesis/")),
         .sfn => return @import("states.zig").handle(db, a, op, try c.requestObject(a, r.body), io, !starts(r.path, "sfn/")),
         .s3vectors => return @import("vectors.zig").handle(db, a, op, r, io),
-        .logs => return @import("logs.zig").handle(db, a, io, op, r),
+        .logs => return @import("logs.zig").handle(db, a, io, op, r, starts(r.path, "logs/") or starts(r.path, "cloudwatchlogs/") or eq(r.path, "cloudwatchlogs")),
     }
 }
 

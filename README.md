@@ -73,9 +73,9 @@ The last request returns `Treasure Island`. Use `--help` to list the switches.
 | Kinesis | `/kinesis/` | `/kinesis` | AWS JSON |
 | Step Functions | `/sfn/` | `/sfn` | AWS JSON |
 | S3 Vectors | `/s3vectors/` | `/s3vectors` | AWS JSON and operation paths |
-| CloudWatch Logs | `/logs/` | `/logs` | AWS JSON 1.1 (`Logs_20140328.*`) |
+| CloudWatch Logs | `/logs/` (regular Floci shape) | `/logs` | AWS JSON 1.1 (`Logs_20140328.*`) |
 
-For SDK clients, use the suffixes shown without a trailing slash. AWS JSON requests can also use the root when they carry a recognized `X-Amz-Target`. Flocigo's trailing-slash paths preserve a few unusual Go response shapes. [The compatibility notes](PARITY.md#sdk-and-flocigo-routes) explain those differences.
+For SDK clients, use the suffixes shown without a trailing slash. AWS JSON requests can also use the root when they carry a recognized `X-Amz-Target`. Flocigo's trailing-slash paths preserve a few unusual Go response shapes. The same convention applies to CloudWatch Logs: `/logs` and root requests return AWS/newer-Floci fields, while `/logs/` preserves regular Floci's `createdTime`, group ARN without `:*`, zero group `storedBytes`, and omitted stream `arn` and filtered-event `logStreamName`. [The compatibility notes](PARITY.md#sdk-and-flocigo-routes) explain those differences.
 
 A boto3 example with local credentials and an explicit loopback endpoint follows.
 
@@ -96,7 +96,7 @@ s3.put_object(Bucket="library", Key="sample", Body=b"hello")
 assert s3.get_object(Bucket="library", Key="sample")["Body"].read() == b"hello"
 ```
 
-CloudWatch Logs uses the same endpoint and the SDK's Logs JSON target. The server supports group and stream lifecycle, `PutLogEvents`, `GetLogEvents`, `FilterLogEvents`, retention policies, deletion protection, KMS association metadata and both tag APIs. Filter patterns support terms, quoted phrases, `?` alternatives and `-` exclusions; JSON selector patterns are not implemented.
+CloudWatch Logs uses the same endpoint and the SDK's Logs JSON target. The server supports group and stream lifecycle, `PutLogEvents`, `GetLogEvents`, `FilterLogEvents`, retention policies, deletion protection, KMS association metadata and both tag APIs. The SDK path returns AWS/newer-Floci fields; `/logs/` preserves regular Floci's older shape. Filter patterns on the SDK path support terms, quoted phrases, `?` alternatives and `-` exclusions; the trailing-slash path uses regular Floci's simple substring match. JSON selector patterns are not implemented.
 
 ```python
 logs = boto3.client(
