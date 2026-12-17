@@ -65,7 +65,7 @@ fn envelope(a: A, io: c.Io, doc: V, bucket: i64) ![]const u8 {
         .id = id,
         .@"detail-type" = "Scheduled Event",
         .source = "aws.events",
-        .account = "123456789012",
+        .account = "000000000000",
         .time = time,
         .region = "us-east-1",
         .resources = [_]S{try a.dupe(u8, c.text(doc, "Arn"))},

@@ -137,7 +137,14 @@ pub fn deliver(db: *Store, a: A, io: std.Io, key: S, event: V, body: S) !void {
         if (!c.starts(arn, "arn:aws:sqs:")) continue;
         const name = c.suffix(arn, ':');
         const input = try inputFor(a, target, event, body) orelse continue;
-        try @import("sqs.zig").deliver(db, a, io, name, input);
+        // Targets fail independently, like the best-effort misses elsewhere:
+        // one unhealthy destination neither blocks its siblings nor keeps a
+        // tick from advancing its bucket. Allocation failures still abort the
+        // whole bucket, which retries on a later request.
+        @import("sqs.zig").deliver(db, a, io, name, input) catch |err| switch (err) {
+            error.OutOfMemory, error.StoreFull, error.Canceled => return err,
+            else => std.log.scoped(.eventbridge).warn("target {s}: delivery failed with {s}", .{ arn, @errorName(err) }),
+        };
     }
 }
 const Failed = struct { TargetId: S, ErrorCode: S, ErrorMessage: S };

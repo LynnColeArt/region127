@@ -159,3 +159,45 @@ test "cron rules fire on minute boundaries and stale state heals" {
     try t.expectEqual(@as(i64, 0), adopted.last);
     try t.expectEqual(@as(usize, 1), try queueLength(db, a, "clock"));
 }
+
+test "a failing target blocks neither its siblings nor the bucket" {
+    const t = std.testing;
+    var app = try api.Emulator.init(t.io, .{});
+    defer app.deinit();
+    var arena = std.heap.ArenaAllocator.init(t.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const db = &app.store;
+
+    try createSchedule(&app, a, "clock", "jobs", "rate(1 minute)");
+    const state = (try stateOf(db, a, "rule/team/clock")).?;
+    const anchor = state.anchor;
+    // A second target on the same rule points at a queue whose document was
+    // corrupted, so its delivery fails deterministically on every tick.
+    _ = try eventApi(&app, a, "PutTargets",
+        \\{"EventBusName":"team","Rule":"clock","Targets":[
+        \\{"Id":"relay","Arn":"arn:aws:sqs:us-east-1:000000000000:jobs"},
+        \\{"Id":"broken","Arn":"arn:aws:sqs:us-east-1:000000000000:dead"}]}
+    );
+    db.begin(a);
+    try db.save("queue/dead", "{{corrupt");
+    db.finish(true);
+
+    for ([_]struct { off: i64, expected: usize }{
+        .{ .off = 5, .expected = 0 },
+        .{ .off = 65, .expected = 1 },
+        .{ .off = 66, .expected = 1 },
+        .{ .off = 130, .expected = 2 },
+    }) |step| {
+        try tickNow(&app, a, t.io, anchor + step.off);
+        try t.expectEqual(step.expected, try queueLength(db, a, "jobs"));
+    }
+
+    // The healthy sibling received valid envelopes with the rule owner's
+    // account, as the resources ARN carries.
+    const event = try c.parse(a, try bodyOfNewest(db, a, "jobs"));
+    try t.expectEqualStrings("000000000000", c.text(event, "account"));
+    try t.expectEqualStrings(rule_arn, c.get(event, "resources").array.items[0].string);
+    const last = (try stateOf(db, a, "rule/team/clock")).?.last;
+    try t.expectEqual(anchor + 120, last);
+}
