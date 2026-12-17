@@ -331,12 +331,15 @@ fn nearestWeekday(year: i64, month: u16, day: u16) u16 {
 }
 
 /// Return the due bucket at or before `now`, or null when the schedule is
-/// not due. Rate schedules are anchored at the rule's anchor time.
+/// not due. Rate schedules are anchored at the rule's anchor time; the
+/// anchor bucket itself is not due, the first fire lands one interval after
+/// the rule becomes active.
 pub fn due(kind: Kind, anchor: i64, last: i64, now: i64) ?i64 {
     switch (kind) {
         .rate => |interval| {
             if (interval <= 0 or now < anchor) return null;
             const elapsed = now - anchor;
+            if (elapsed < interval) return null;
             const bucket = anchor + @divFloor(elapsed, interval) * interval;
             if (bucket <= last) return null;
             return bucket;
@@ -367,7 +370,8 @@ const Epoch = struct {
 test "rate buckets fire after the interval and skip consumed ones" {
     const t = std.testing;
     const kind = try parse(std.heap.page_allocator, "rate(1 minute)");
-    try t.expectEqual(@as(?i64, 100), due(kind, 100, 0, 100));
+    try t.expectEqual(@as(?i64, null), due(kind, 100, 0, 100));
+    try t.expectEqual(@as(?i64, null), due(kind, 100, 0, 159));
     try t.expectEqual(@as(?i64, 160), due(kind, 100, 0, 160));
     try t.expectEqual(@as(?i64, null), due(kind, 100, 160, 160));
     try t.expectEqual(@as(?i64, null), due(kind, 100, 0, 99));

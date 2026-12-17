@@ -14,7 +14,9 @@ Region 127 now uses [a checked allocator per emulator](src/root.zig) for the map
 
 The retained-store ceiling and entry ceiling are now configuration, not constants. `-store-limit-mb 0` and `-max-entries 0` remove them for a workload that needs more than the defaults, and `-max-body-mb` and `-multipart-limit-mb` control the request-side buffers. The defaults remain 512 MiB, 100,000 entries, 16 MiB and 64 MiB.
 
-These paragraphs describe the build current at their writing. Since the rename, S3 bodies are durable: with `-data-dir`, every S3 body is written to `s3-objects/`, mapped read-only and streamed from the file, so the retained heap holds only object metadata. `-s3-volatile` returns to the behavior the stress tables above measured. `-disk-storage` additionally writes the other services' large retained values into `.s3-blobs` and maps them read-only. Mapped bytes are not charged to the store ceiling; the store deletes a blob when its entry is replaced or removed, and clears stale files when a new server starts.
+These paragraphs describe the build current at their writing. Since the rename, S3 bodies are durable: with `-data-dir`, every S3 body is written to `s3-objects/`; bodies of at least 1 MiB map read-only and stream from the file, leaving the retained heap, while smaller bodies stay in the retained heap (charged to the ceiling) with their durable file. The retained ceiling again bounds small-object workloads. `-s3-volatile` returns to the behavior the stress tables above measured. `-disk-storage` additionally writes the other services' large retained values into `.s3-blobs` and maps them read-only. Mapped bytes are not charged to the store ceiling; the store deletes a blob when its entry is replaced or removed, and clears stale files when a new server starts.
+
+An interim build mapped every durable body. Under the standard soak its resident set grew about 12 MiB over 16 batches with 1 to 256 KiB bodies, and per-page allocation-failure injection missed it: the mapped churn, not a lost reference, held the pages. The leak checker caught the real regression, a leaked hex-buffer intermediate in the object index key on every object delete. Both are fixed; the durable soak below is stationary.
 
 | ReleaseSafe server | Batches | Verified requests | Object bytes written | After setup | After first batch | After last batch | Peak |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -22,6 +24,7 @@ These paragraphs describe the build current at their writing. Since the rename, 
 | [Per-emulator allocator](tests/soak-results.csv) | 16 | 376,832 | 1,413,480,448 | 2,840 | 5,620 | 5,628 | 8,004 |
 | [Extended run](tests/soak-extended.csv) | 48 | 1,130,496 | 4,240,441,344 | 2,844 | 5,628 | 5,528 | 7,960 |
 | [Region 127](tests/soak-region127.csv) | 16 | 376,832 | 1,413,480,448 | 2,840 | 5,620 | 5,640 | 7,688 |
+| [Region 127 durable](tests/soak-durable.csv) | 16 | 376,832 | 1,413,480,448 | 3,504 | 7,068 | 7,096 | 9,072 |
 
 On December 14, we repeated the 16-batch test with [Region 127 at `66e206d`](BENCHMARKS.md#region-127-build-check). A termination signal interrupted the first attempt after batch 14. The last row reports a fresh, uninterrupted run. We also repeated both Memcheck runs and the ThreadSanitizer checks below on this revision.
 
@@ -52,11 +55,12 @@ For ordinary tests and resource limits, see [the README](README.md#memory-and-fa
 ```sh
 zig build -Doptimize=ReleaseSafe
 python3 tests/soak.py > /tmp/region127-soak.csv
+python3 tests/soak.py --runtime-flags "-data-dir /tmp/region127-durable" > /tmp/region127-durable.csv
 python3 tests/soak.py --batches 48 > /tmp/region127-long.csv
 python3 tests/memcheck.py --go ../flocigo --tool both
 ```
 
-[The instrumentation runner](tests/memcheck.py) accepts `--tool memcheck` or `--tool tsan` to run just one tool. Memcheck needs Valgrind on `PATH`. The ThreadSanitizer build uses Zig's LLVM backend and libc. Omitting `--go` skips one test that compares the generated Go error fixtures. No external cloud credentials or network service are needed.
+[The instrumentation runner](tests/memcheck.py) accepts `--tool memcheck` or `--tool tsan` to run just one tool. Memcheck needs Valgrind on `PATH`; the durable soak also passes under `--tool tsan`. The ThreadSanitizer build uses Zig's LLVM backend and libc. Omitting `--go` skips one test that compares the generated Go error fixtures. No external cloud credentials or network service are needed.
 
 To investigate the standard-library warning separately on Linux x86-64, run each resolver in a separate test process. The threaded case may trigger Memcheck's exit code 97. Results depend on scheduling.
 

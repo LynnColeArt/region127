@@ -374,6 +374,19 @@ pub const Store = struct {
         closed = true;
         return .{ .path = path, .map = mapped };
     }
+    /// Write a durable small body. The body stays in the retained heap; the
+    /// file only carries it across a restart, and is removed with the entry.
+    fn writeDurableFile(self: *Store, bytes: S) !S {
+        const owner = self.map.allocator;
+        const name = try uuid(owner, self.io);
+        defer owner.free(name);
+        const path = try fmt(owner, "{s}/{s}", .{ self.s3_dir.?, name });
+        errdefer owner.free(path);
+        var file = try Io.Dir.cwd().createFile(self.io, path, .{ .read = true });
+        defer file.close(self.io);
+        try file.writePositionalAll(self.io, bytes, 0);
+        return path;
+    }
     fn writeDurableBlob(self: *Store, bytes: S) !Blob {
         const owner = self.map.allocator;
         const name = try uuid(owner, self.io);
@@ -408,19 +421,33 @@ pub const Store = struct {
         const durable_s3 = self.s3_dir != null and (starts(k, "s3/") or starts(k, "part/"));
         // Empty bodies stay inline: mapping a file of zero length fails, and
         // the restore path records them with an empty blob name instead.
-        const spill = (durable_s3 and d.len > 0) or self.spillable(d.len);
+        // Large bodies map read-only and leave the ceiling. Small ones are
+        // written through to s3-objects for durability but stay in the
+        // retained heap, so churn reuses recycled allocator buckets instead
+        // of paging in fresh mappings per request.
+        const durable_large = durable_s3 and d.len >= self.blob_threshold;
+        const durable_small = durable_s3 and d.len > 0 and d.len < self.blob_threshold;
+        const spill = durable_large or self.spillable(d.len);
         if ((!spill and limited(self.max_retained_bytes, base + d.len)) or
             (existing == null and if (self.max_entries) |maximum| self.map.count() >= maximum else false)) return error.StoreFull;
         try self.reserveChange();
         const owner = self.map.allocator;
-        var blob: ?Blob = if (durable_s3 and d.len > 0) try self.writeDurableBlob(d) else if (spill) try self.spillBlob(d) else null;
+        var blob: ?Blob = if (durable_large) try self.writeDurableBlob(d) else if (spill) try self.spillBlob(d) else null;
         errdefer if (blob) |b| {
             var mapped = b.map;
             mapped.destroy(self.io);
             Io.Dir.cwd().deleteFile(self.io, b.path) catch {};
             owner.free(b.path);
         };
-        const total = base + (if (blob) |b| b.path.len else d.len);
+        var durable_path: ?S = null;
+        if (durable_small) {
+            durable_path = try self.writeDurableFile(d);
+            errdefer if (durable_path) |p| {
+                Io.Dir.cwd().deleteFile(self.io, p) catch {};
+                owner.free(p);
+            };
+        }
+        const total = base + (if (blob) |b| b.path.len else d.len + (if (durable_path) |p| p.len else 0));
         if (limited(self.max_retained_bytes, total)) return error.StoreFull;
         const data = if (blob) |b| b.map.memory else try owner.dupe(u8, d);
         errdefer if (blob == null) owner.free(data);
@@ -433,7 +460,7 @@ pub const Store = struct {
             .mime = typ,
             .coordinates = coords,
             .map = if (blob) |b| b.map else null,
-            .blob = if (blob) |b| b.path else null,
+            .blob = if (blob) |b| b.path else durable_path,
             .size = d.len,
         };
         if (starts(k, "s3/") or starts(k, "part/")) {
@@ -476,6 +503,7 @@ pub const Store = struct {
     }
     fn s3IndexKey(a: A, id: S) !S {
         const encoded = try a.alloc(u8, id.len * 2);
+        defer a.free(encoded);
         const chars = "0123456789abcdef";
         for (id, 0..) |b, i| {
             encoded[i * 2] = chars[b >> 4];

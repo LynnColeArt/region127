@@ -127,10 +127,13 @@ def main():
     parser.add_argument("--clients", type=int, default=8)
     parser.add_argument("--batches", type=int, default=16)
     parser.add_argument("--cycles", type=int, default=128, help="cycles per client in each batch")
+    parser.add_argument("--runtime-flags", default="",
+                        help="extra server flags, e.g. -data-dir DIR to sample durable S3 bodies")
     args = parser.parse_args()
     if not 1 <= args.clients <= 64 or min(args.batches, args.cycles) <= 0 or args.batches * args.cycles > 2**24:
         parser.error("use 1..64 clients, positive counts and at most 2^24 cycles per worker")
-    with Server(args.server) as server, ThreadPoolExecutor(args.clients) as pool:
+    flags = tuple(arg for arg in args.runtime_flags.split() if arg)
+    with Server(args.server, flags=flags) as server, ThreadPoolExecutor(args.clients) as pool:
         setup = Worker(server.host)
         try:
             machine, queues = setup.setup(args.clients)

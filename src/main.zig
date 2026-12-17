@@ -387,4 +387,6 @@ test {
     _ = @import("lambda.zig");
     _ = @import("schedule_expr.zig");
     _ = @import("scheduler.zig");
+    _ = @import("scheduler_test.zig");
+    _ = @import("durable_cycle_test.zig");
 }

@@ -15,6 +15,14 @@ const S = c.S;
 const rule_arn = "arn:aws:events:us-east-1:000000000000:rule/team/clock";
 const cron_rule_arn = "arn:aws:events:us-east-1:000000000000:rule/team/minute";
 
+fn tickNow(app: *api.Emulator, a: A, io: c.Io, now: i64) !void {
+    // Delivery mutates the store, so a direct call needs the caller to hold
+    // the same journal an exclusive request would provide.
+    app.store.begin(a);
+    defer app.store.finish(true);
+    return scheduler.tick(&app.store, a, io, now);
+}
+
 fn queueLength(db: *c.Store, a: A, name: S) !usize {
     const prefix = try std.mem.concat(a, u8, &.{ "msg/", name, "/" });
     return (try db.keys(a, prefix)).len;
@@ -27,8 +35,12 @@ fn stateOf(db: *c.Store, a: A, rule: S) !?scheduler.ScheduleState {
 
 fn eventApi(app: *api.Emulator, a: A, op: S, body: S) !c.Response {
     var r = c.Request{ .method = .POST, .path = "eventbridge/", .query = "", .body = body };
-    try r.headers.append(a, .{ .name = "x-amz-target", .value = try c.join(a, &.{ "AWSEvents", op }) });
-    return app.request(a, r);
+    try r.headers.append(a, .{ .name = "x-amz-target", .value = try c.fmt(a, "AWSEvents.{s}", .{op}) });
+    const result = try app.request(a, r);
+    if (result.status != .ok) {
+        std.debug.print("[tst] {s} body={s} status={d} reply={s}\n", .{ op, body, @intFromEnum(result.status), result.body });
+    }
+    return result;
 }
 
 fn createSchedule(app: *api.Emulator, a: A, name: S, queue: S, expr: S) !void {
@@ -66,17 +78,17 @@ test "rate rules deliver one event per bucket and never redeliver" {
     const anchor = state.anchor;
 
     // No bucket has elapsed, so nothing is delivered.
-    try scheduler.tick(db, a, t.io, anchor + 5);
+    try tickNow(&app, a, t.io, anchor + 5);
     try t.expectEqual(@as(usize, 0), try queueLength(db, a, "jobs"));
 
-    try scheduler.tick(db, a, t.io, anchor + 65);
+    try tickNow(&app, a, t.io, anchor + 65);
     try t.expectEqual(@as(usize, 1), try queueLength(db, a, "jobs"));
     state = (try stateOf(db, a, "rule/team/clock")).?;
     try t.expectEqual(@as(i64, anchor + 60), state.last);
     try t.expectEqual(@as(i64, anchor), state.anchor);
 
     // The same bucket never redelivers, in the same or the next scan.
-    try scheduler.tick(db, a, t.io, anchor + 66);
+    try tickNow(&app, a, t.io, anchor + 66);
     try t.expectEqual(@as(usize, 1), try queueLength(db, a, "jobs"));
 
     // The envelope looks like a Scheduled Event.
@@ -90,12 +102,12 @@ test "rate rules deliver one event per bucket and never redeliver" {
     try t.expectEqualStrings(stamp, c.text(event, "time"));
 
     // The next bucket delivers again.
-    try scheduler.tick(db, a, t.io, anchor + 130);
+    try tickNow(&app, a, t.io, anchor + 130);
     try t.expectEqual(@as(usize, 2), try queueLength(db, a, "jobs"));
 
     // A disabled rule keeps its anchor without firing.
     _ = try eventApi(&app, a, "DisableRule", "{\"EventBusName\":\"team\",\"Name\":\"clock\"}");
-    try scheduler.tick(db, a, t.io, anchor + 190);
+    try tickNow(&app, a, t.io, anchor + 190);
     try t.expectEqual(@as(usize, 2), try queueLength(db, a, "jobs"));
     try t.expectEqual(@as(i64, anchor + 120), (try stateOf(db, a, "rule/team/clock")).?.last);
 }
@@ -115,10 +127,10 @@ test "cron rules fire on minute boundaries and stale state heals" {
     const first_due = @divFloor(anchor, 60) * 60 + 61; // one second after the next boundary
 
     // The anchor minute itself is skipped: the bucket would predate the rule.
-    try scheduler.tick(db, a, t.io, anchor);
+    try tickNow(&app, a, t.io, anchor);
     try t.expectEqual(@as(usize, 0), try queueLength(db, a, "clock"));
 
-    try scheduler.tick(db, a, t.io, first_due);
+    try tickNow(&app, a, t.io, first_due);
     try t.expectEqual(@as(usize, 1), try queueLength(db, a, "clock"));
     state = (try stateOf(db, a, "rule/team/minute")).?;
     try t.expectEqual(first_due - 1, state.last);
@@ -128,7 +140,7 @@ test "cron rules fire on minute boundaries and stale state heals" {
     try t.expectEqualStrings(stamp, c.text(event, "time"));
 
     // The same bucket stays consumed.
-    try scheduler.tick(db, a, t.io, first_due + 1);
+    try tickNow(&app, a, t.io, first_due + 1);
     try t.expectEqual(@as(usize, 1), try queueLength(db, a, "clock"));
 
     // A rule document that disappeared without cleanup loses its state, and
@@ -140,10 +152,10 @@ test "cron rules fire on minute boundaries and stale state heals" {
     try db.remove(try scheduler.stateKey(a, "rule/team/adopted"));
     db.finish(true);
     const adoption_tick = first_due + 61; // a later minute bucket
-    try scheduler.tick(db, a, t.io, adoption_tick);
+    try tickNow(&app, a, t.io, adoption_tick);
     try t.expectEqual(@as(?scheduler.ScheduleState, null), try stateOf(db, a, "rule/team/minute"));
     const adopted = (try stateOf(db, a, "rule/team/adopted")).?;
-    try t.expectEqual(@divFloor(adoption_tick, 60) * 60, adopted.anchor);
+    try t.expectEqual(adoption_tick, adopted.anchor);
     try t.expectEqual(@as(i64, 0), adopted.last);
     try t.expectEqual(@as(usize, 1), try queueLength(db, a, "clock"));
 }

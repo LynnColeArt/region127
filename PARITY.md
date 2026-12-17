@@ -72,7 +72,7 @@ The SDK examples in [Python](tests/sdk.py) and [Go](tests/go-sdk/sdk_test.go) us
 
 | Service | Scope and limits |
 | --- | --- |
-| S3 | Bucket and object tags, conditional reads, range requests, metadata, copy, multipart operations, bulk deletion and listings. With `-data-dir` the buckets, uploads, object bodies, metadata and tags persist in `s3-objects/` and the snapshot index; empty bodies are stored inline. `-s3-volatile` keeps S3 in memory like earlier releases. Versioning stores the setting without keeping old object versions. ACL reads report a fixed owner and full control. Configuration writes listed below are compatibility acknowledgements. |
+| S3 | Bucket and object tags, conditional reads, range requests, metadata, copy, multipart operations, bulk deletion and listings. With `-data-dir` the buckets, uploads, object bodies, metadata and tags persist in `s3-objects/` and the snapshot index; empty bodies are stored inline. Bodies of at least 1 MiB map read-only out of `s3-objects/` and are not charged to the store ceiling; smaller bodies stay in the retained heap (charged) with their durable file. `-s3-volatile` keeps S3 in memory like earlier releases. Versioning stores the setting without keeping old object versions. ACL reads report a fixed owner and full control. Configuration writes listed below are compatibility acknowledgements. |
 | SQS | Standard queues, binary and string attributes, delay, long polling and receipt handling. Some administrative attributes are metadata only. FIFO ordering groups, deduplication, automatic expiry and redrive processing are outside this implementation. |
 | DynamoDB | Primary and secondary keys, conditions, projections, updates and transactions share an in-memory store. Queries scan and order matching data. Throughput and stream settings are metadata. Capacity metering, a stream consumer API and the entire PartiQL language are outside the implementation. |
 | EventBridge | Buses, rules, event matching, JSON path input selection and templates with local SQS delivery. Scheduled rules are interpreted by a Zig scheduler: at most once per minute, when an exclusive request crosses a minute bucket, each enabled rule delivers one Scheduled Event to its SQS targets and records the consumed bucket in the snapshot, so restarts never redeliver. Validation of the expression text stays compatible with Flocigo; an expression the scheduler cannot interpret never fires. Rule targets persist with the rest of the state. The CLI accepts target ARNs. Outbound HTTP dispatch is available to an embedding application through its own client. |
@@ -101,7 +101,7 @@ The [test runner](tests/check.py) combines the following checks for each Zig bui
 
 | Group | Tests |
 | --- | ---: |
-| Zig unit and ownership checks | 51 |
+| Zig unit and ownership checks | 55 |
 | Cross-library signature test with 128 fixtures | 1 |
 | Shared scenarios against Zig and Go | 56 |
 | Paired edge cases, one group per service | 8 |
@@ -118,7 +118,7 @@ The [test runner](tests/check.py) combines the following checks for each Zig bui
 | Configurable limits and disk storage | 3 |
 | boto3 | 18 |
 | AWS SDK for Go v2 | 8 |
-| **Total per mode** | **222** |
+| **Total per mode** | **226** |
 
 Unit tests run with Zig's leak-checking allocator, inject allocation failures into store mutations and exercise cross-request data lifetimes. Eight [allocation failure tests](src/allocation_test.zig) fail each allocation in turn during a representative request to each service and check that the original state remains readable afterwards. Integration tests check rollback on snapshot failure, simultaneous transaction readers, overwrites during response transmission, hostile ZIP paths, runtime timeouts, oversized bodies and malformed requests. These checks sample many inputs. They cannot establish equivalence for every request, timing or failure mode.
 
